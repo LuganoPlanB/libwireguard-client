@@ -1,0 +1,363 @@
+# Private module and port boundaries
+
+Linux x86_64 is the only client target. The declarations in `src/internal` are
+private design contracts, not an implemented transport or a public API. The
+standalone `tests/platform` project compiles each header independently using
+strict C++20. `runtime.hpp` declares the portable runtime, exercised by an
+isolated in-memory test backend. CMake boundary rules and deliberate-violation
+tests enforce the separation; Linux implementations follow afterward.
+No additional operating system is implemented here.
+
+## Source dependencies
+
+An arrow means “depends on the private interface”, not an execution thread.
+All first-party implementations will be C++20 except narrow C vendor bridges.
+
+```mermaid
+flowchart TD
+  api[Future C ABI implementation] --> tunnel[tunnel: orchestration]
+  tunnel --> config[config: validation and bounded snapshot]
+  tunnel --> policy[policy: address and route decisions]
+  tunnel --> owner[owner: stack command facade]
+  tunnel --> engine[engine: device facade]
+  owner --> packet[packet: owned counted bytes]
+  engine --> packet
+  config --> types[types: addresses, deadlines, status, IDs]
+  policy --> types
+  packet --> types
+  owner -. implementation only .-> stack[lwIP owner, packet, stream, datagram, resolver]
+  engine -. implementation only .-> bridge[C noisetun bridge and bind glue]
+  owner -. implementation only .-> platform[private platform runtime]
+  bridge --> platform
+  stack --> lwip[lwIP C sources]
+  bridge --> nt[noisetun C sources and sodium]
+  platform --> linux[Linux backend]
+```
+
+The header include graph is acyclic: `types` is the leaf; `config`, `policy`
+and `packet` include it; `runtime` also includes only `types` locally;
+`engine` and `owner` include `config` and `packet`;
+`tunnel` includes `config` and `owner`. The tunnel implementation may include
+`engine`, `policy` and portable `wgc::platform` runtime declarations. These
+portable runtime headers expose no OS or vendor types; orchestration may use
+them without selecting a backend. Config and policy remain value-only and do
+not include even the portable runtime. Config, policy and orchestration never
+include native OS/backend or vendor headers. Callbacks allow owner and engine
+to exchange packets without including one another. The runtime cannot call
+upward into orchestration. Composition owns all callback contexts and the
+owner-to-engine transmit admission gate.
+
+Noisetun API calls belong only in the engine implementation and its C bridge.
+The pinned `wireguard.h` is incompatible with strict C++20; use the independently
+compiled C bridge pattern demonstrated by `cmake/probes/probe_bridge.{c,h}`.
+A production bridge must expose only opaque C handles, counted integer/byte
+arguments and C-compatible callbacks, with no vendor structs in its header.
+Bind glue validates the engine destination against the one configured numeric
+peer, translates it privately, and calls only the connected UDP backend.
+Send has no caller-selectable destination at that backend boundary. Standard
+bind, OS TUN, UAPI and fd cancellation adapters stay out of the source list.
+
+lwIP types belong only in owner, packet, stream, datagram and resolver
+implementations, including private implementation headers. `pbuf`, `tcp_pcb`,
+`udp_pcb`, `ip_addr_t` and `netif` never appear in these common interfaces.
+No vendor allocator crosses into a caller; copy or release on its owning side.
+
+## Data, threads and lifetime
+
+| Interface | Owner and permissible calls | Buffer and callback lifetime |
+| --- | --- | --- |
+| Types, config, policy | Value checks may run on caller threads, without I/O | Network-order address octets, host-order port, monotonic nanosecond deadline; config spans last only for the call. Validate counts and bounds, then copy before asynchronous use. Reject scoped addresses until a scope contract exists. |
+| Tunnel | Open/close serialized on a control thread; flow operations may come from caller threads while open | Owns immutable validated configuration, owner, engine and transmit gate. Contains all exceptions at future C entry points; status errors never cause host fallback. Closing rejects new commands, then closes and drains transmit admission before engine stop. |
+| Packet | Exactly one owner; move into each bounded queue | `Packet::copy` checks caller limit before allocation; span from `bytes` is borrowed until move/destruction. Every submit/receive consumes even when rejected. Queue admission enforces both packet and byte budgets. No retained app span. |
+| Owner | One stack worker owns every lwIP object and timer; caller threads use only the command facade | Copies write/name inputs before return. Outputs are copied within read; count is zero on failure. Generation-checked flow IDs prevent stale reuse. Every transmit, including timers and queued work, passes through the tunnel-owned gate. Receive queues owned authenticated packets; never calls lwIP on engine workers. Resolve completion and flow data remain owner-owned until consumed/cancelled. |
+| Engine | Control thread starts/stops; stack owner submits only through the tunnel gate; vendor workers invoke receive | Start owns transport preopen. Submit never overlaps start/stop. Receive callback consumes an authenticated packet and queues it without app/lwIP calls; owner ingress remains alive until engine join. Catch allocation/other exceptions before returning through C. Workers never invoke lifecycle operations. |
+| Platform runtime | Native owners remain opaque; only internal adapters use them | No descriptors, pthread objects, native address structs or system error numbers cross common headers. No generic host connect, resolver, caller transport hook or bypass. |
+
+Facade move operations require stopped objects with no concurrent operations;
+active callback contexts have stable addresses. The control thread owns the
+facades through shutdown. Destructors and stop/close are nonthrowing. No thread
+may close or destroy an object concurrently with another facade operation;
+the tunnel's close gate first prevents admission and settles callers. A failed
+start unwinds acquired resources in reverse order and leaves the object stopped.
+Read, dial, DNS and cancellation completion semantics will be specified by
+their behavior milestones; these declarations do not claim those behaviors run.
+
+## Operation traces and deny points
+
+1. **Open:** C entry validates input shape → portable config validation copies
+   bounded immutable values → owner initializes raw stack and bounded queues
+   with tunnel transmit gate closed → `Engine::start` preopens/checks one
+   pinned-peer UDP transport through the platform runtime, installs C bridge
+   callbacks and starts workers → tunnel opens transmit gate and publishes
+   readiness. Early owner output is rejected with closed status. Any failure
+   closes only acquired resources and publishes no usable tunnel. The pin's
+   `wg_device_up` alone is not proof of bind startup.
+2. **Dial/write:** C facade → tunnel admission → destination policy (empty
+   routes, excluded destination or omitted family means denied) → owned bounded
+   command → single owner → raw TCP/UDP → owned IP packet → tunnel transmit
+   gate → engine queue →
+   noisetun → checked bind glue → connected UDP to the pinned peer. The lwIP
+   worker never calls a host TCP or resolver API.
+3. **DNS:** copied bounded name → owner resolver state → configured numeric
+   DNS endpoint checked by the same policy → inner UDP/TCP path above. A/AAAA
+   replies stay in owner state and become typed addresses; failure is an error,
+   never a host resolver request. lwIP DNS is disabled until its release gate
+   and designated DNS milestone are resolved.
+4. **Receive:** pinned source → engine authentication and AllowedIPs → receive
+   callback transfers owned IP bytes to bounded owner ingress → checked inner
+   packet/source → owner worker → existing matching flow/resolver → copied
+   caller output. Drop unsolicited, malformed, excluded and overflow traffic.
+5. **Cancel:** caller ID → tunnel admission → owned cancellation command →
+   owner generation check → close that flow/resolver state and settle pending
+   work. It does not close unrelated app sockets or the process transport.
+6. **Shutdown:** control thread closes caller admission and settles active facade
+   calls → tunnel atomically closes transmit admission and waits for all admitted
+   `Engine::submit` calls to return → late owner callbacks (including timers,
+   queued work and cleanup output) consume/drop their packet with closed status,
+   without entering engine → `Engine::stop` cancels TUN/bind waits, joins engine
+   workers and stops receive callbacks → close device and invalidate its pointer
+   → owner drains/releases stack objects on its own thread, wakes and joins →
+   destroy gate, queue and callback contexts → release remaining runtime resources.
+   Owner ingress stays alive and bounded/rejecting through engine join. The gate
+   and callback contexts stay alive through owner join; the gate wait must not
+   hold any lock needed by submit completion or receive. No callback blocks on
+   another queue; failed admission drops/returns status. Never call device close
+   from a worker, callback or while holding a queue lock. Partial-start cleanup
+   uses the same order for whichever components were acquired.
+
+```mermaid
+sequenceDiagram
+  participant T as Tunnel control
+  participant G as Tunnel transmit gate
+  participant O as Owner worker and ingress
+  participant E as Engine workers
+  T->>T: Close caller admission and settle active calls
+  T->>G: Close transmit admission and wait for submits
+  G-->>T: All admitted Engine::submit calls returned
+  O->>G: Late timer or queued transmit
+  G-->>O: Closed; consume packet; no engine entry
+  T->>E: Stop: cancel, join, close device
+  E->>O: Final bounded receive callbacks; ingress alive
+  E-->>T: Joined; no more receive callbacks
+  T->>O: Stop: release lwIP objects, join
+  O-->>T: Joined; no more transmit callbacks
+  T->>T: Destroy gate and callback contexts
+```
+
+## Vendor platform exceptions at the locked pin
+
+This child changes no vendor sources. Rechecked noisetun
+`ce8beedaca9533f500501e3037c7e74c171f74bb` against the accepted inventory in
+`docs/dependencies.md`. `src/device/wg_device.c:368-382` ignores negative bind
+open returns; production must preopen/check transport or carry a reviewed
+isolated lifecycle patch. At `:550-594` bind cancellation precedes worker
+joins, and `:1011-1045` TUN cancellation precedes joins and close. Supply both
+cancel callbacks; they wake without freeing. `wg_device_close` frees its
+handle; clearing the adapter's pointer is required.
+
+Vendor C retains pthread locks/threads/condition variables, monotonic and wall
+clocks, Linux futex worker waits and eventfd SPSC wakeups, CPU topology/affinity,
+environment selection, C atomics and aligned allocations. These do not become
+portable merely because our backend has an opaque socket. Keep vendor platform
+files and any future patches isolated from common C++20 objects. No vendor
+patch was needed by the accepted native probes. A different target needs
+reviewed worker/timer/endpoint adaptation before native qualification; there is
+no verified universal patch yet. Never change cryptographic algorithms or
+weaken protocol checks to port the engine. Maintain the advisory and source
+exclusion blocks in `docs/dependencies.md`.
+
+## Future target qualification
+
+| Future system | Port strategy and required evidence |
+| --- | --- |
+| Windows | Winsock and native synchronization backend; separately adapt vendor workers and endpoint representation. Native cancellation, leak and independent-peer tests before support. |
+| macOS / iOS | Possible shared POSIX backend; separate Apple lifecycle, suspend/resume and packaging tests, plus native peer and leak evidence for each target. |
+| Android | NDK build and optional JNI wrapper outside the core; permissions and lifecycle tests, native peer/leak evidence and ARM64 qualification. |
+
+On every new system recheck dependency support, ARM64 alignment, endian
+conversions, thread/memory budgets, network permissions, suspend/resume and
+network changes. Language bindings, credential storage and application lifecycle
+notifications remain outside the core. Reuse interface/runtime contract cases,
+then run native independent-peer and leak tests; a cross compile or fake backend
+alone grants no support claim. Do not add platform stubs, SDK requirements or
+mobile build targets in this phase.
+
+## Portable runtime contract
+
+`src/internal/runtime.hpp` is a private C++20 interface under `wgc::platform`.
+It has no native handles, OS headers, vendor types, generic host connection,
+hostname resolver or application-supplied transport callback. The sole thread
+entry callback is an internal worker function, not a transport extension point.
+Clock, thread, mutex, event, cancellation and connected UDP owners are opaque,
+move-only RAII objects. `Lock` is a move-only scoped mutex guard. Native errors
+are translated to `Status`; native resource values and error numbers stay in
+the backend. These functions are declarations, not Linux implementations.
+
+| Primitive | Contract |
+| --- | --- |
+| Clock | All initialized clocks use the same backend monotonic epoch, in unsigned nanoseconds. An empty clock clears output and returns closed. `Deadline` is absolute: zero expires immediately; UINT64_MAX is the largest finite deadline. Construct deadlines with checked/saturating arithmetic. Backend waits round sub-resolution durations upward and never time out early; after interruption they recompute remaining duration from the original absolute deadline. |
+| Wall time | Separate Unix seconds plus normalized nanoseconds in [0, 1000000000), only for protocol timestamps. Wall time changes do not move deadlines. No conversion of wall time to a monotonic deadline. |
+| Thread | Start publishes one joinable worker only after successful creation; null entry or a second start is invalid. The context outlives join. Entry exceptions are caught at the worker boundary; join reports system_error after joining and clearing the owner. Empty/repeated join succeeds. Self-join is invalid; destruction on the worker itself is forbidden. Cancel/release all waits before a joining destructor or move assignment. |
+| Mutex and Lock | Nonrecursive, exclusive, acquire/release visibility. Initialize before use; recursive acquisition returns invalid_argument. A held Lock unlocks on scope exit and moves only on its owning thread. Unlock requires the owning thread. Destroy/move a mutex only when unlocked and no waiters exist. A Lock must be destroyed before its mutex. |
+| Event | One waiter per event; one coalescing pending bit with auto-reset on successful wait. Signal-before-wait persists. Repeat signals need not count separately. Cancellation wins over pending signal, which wins over expired deadline. Spurious wakeups are hidden. Signal and cancellation predicate updates synchronize with wait registration so no wake can be lost. |
+| Cancellation | Sticky, idempotent request; wakes every associated event/UDP wait. May be requested before or during a wait. No reset; replace the owner only after all users join. Cancellation object outlives every wait using it. |
+| UDP | Open binds one numeric immutable peer; a second open cannot rebind it. Validate nonzero port, known family, nonzero address and zero IPv4 tail. One receiver and one sender may run concurrently; multiple senders serialize above this boundary. Send has no destination parameter, never retains a borrowed span and accepts a complete datagram or returns an error. Empty or over-65507-byte datagrams are invalid. No partial success or host fallback. Backpressure returns exhausted; send does not block indefinitely. |
+| UDP receive | Cancellation has priority over readiness, then complete datagram readiness over expiry. Off-peer datagrams are ignored. Empty or over-limit incoming datagrams are discarded with invalid_argument. Empty destination buffer is invalid. A short buffer consumes/discards the entire datagram, leaves output bytes unchanged, returns buffer_too_small and reports required length. Success reports complete length; every other error reports zero. Close is idempotent, after callers cancel and join all receiver/sender operations. No span is retained. |
+
+Default/moved-from owners are empty and harmless to destroy; operations requiring
+an initialized owner return closed. Duplicate initialize/open returns
+invalid_argument and preserves the existing owner. Initialization failure publishes
+no usable partial state and unwinds acquired resources in reverse order. A
+failed owner may be initialized again. Move/destroy requires quiescence: never
+move an owner while another thread uses it or while a worker captures its address.
+The immutable-peer guarantee covers an open lifetime; explicit close followed by
+a new open is a new resource, controlled by tunnel lifecycle.
+
+Error translation: invalid lengths/arguments become invalid_argument, allocation
+or transient queue/socket pressure becomes exhausted, explicit cancellation
+becomes cancelled, deadline expiry becomes timed_out, denied permissions become
+denied, and other native failures become system_error. A short native datagram
+send is system_error, never partial success. Backend interruptions are retried
+without resetting absolute deadlines. All routine paths return statuses;
+allocation exceptions map to exhausted and other unexpected exceptions are
+contained as system_error before crossing a worker or C callback boundary.
+
+Lock order is lifecycle admission → transmit gate → queue → backend resource.
+Prefer holding only one lock. Never call adapters/callbacks, wait on an event or
+UDP operation, or join while holding admission, transmit or queue locks. The
+transmit close-and-wait releases its own lock while waiting for admitted submits.
+Shutdown first prevents new work, requests cancellation/wakes blocked operations,
+joins threads, then closes UDP and destroys events/locks/cancellation/clocks in
+reverse acquisition order. It retains the L3.1 transmit-gate and ingress lifetime
+rules. Partial startup follows that order for acquired objects only.
+
+## In-memory runtime evidence and reuse
+
+The fake backend exists only in `tests/platform/fake_runtime.cpp`, built as
+`wgc_test_fake_runtime` inside `if(BUILD_TESTING)`. A private compile definition
+is required by that source. It is not in `src/`, installed, or selected by a
+runtime option, environment variable or production-facing factory. Production
+callers cannot select it. No archive/build intended for production exists yet;
+its later source graph must exclude this test target and controls.
+
+The fake uses a bounded registry of 16 socket owners and a separate scripted
+ingress queue per open lifetime (16 entries, datagram limit plus one byte for
+malformed-length injection). Explicit test-only injection names the target Udp
+owner. Closing purges its queue; reopening starts empty, and move transfers the
+queue/registration while discarding any old destination lifetime. It uses copied
+send/receive data, independent
+virtual monotonic and wall clocks, coalesced wake state, sticky cancellation and
+resource-step failure injection. Its real standard C++ threads/condition variable
+exercise registration and cancellation races; virtual time advances only when
+the test requests it. Harness registration observation has its own condition
+variable, separate from functional event/UDP wakeups, so registering two waiters
+cannot make them repeatedly wake each other. Registration waits have a two-second real bound.
+Each held operation has a scope cleanup that releases/cancels before joining,
+including assertion failure; every case verifies zero owners and waiters remain.
+
+`shared_contract.cpp` contains six cases using only runtime functions: clocks,
+thread join/exception containment, scoped locking, wake-before-wait,
+cancel-before-wait and invalid UDP arguments. Rebuild those cases against each
+native implementation as it lands; UDP validation then belongs to its authorized
+native socket lane. `fake_contract.cpp` adds twelve deterministic fake-specific
+cases for virtual clocks, wake/cancel during event/UDP waits, exact expiry,
+shared cancellation across waits, lock contention, scripted peer filtering,
+truncation, invalid datagrams, same-peer socket/lifetime isolation and all
+seven resource acquisition failure positions. Its controls are test-private;
+native lanes need their own injection/peer fixture for equivalent scenarios.
+
+The fake archive passes an `nm` check for zero named network or direct syscall
+imports. The executable additionally links fail-closed wrappers for socket,
+send/receive, resolver and direct syscall APIs and reports zero attempted calls
+in every runtime case. A separate positive guard test calls socket and verifies
+interception with one attempt, without forwarding to libc. The wrappers use the
+Linux x86_64 ABI and are test-only. This is source/link/runtime API evidence for
+the in-memory suite, not a kernel syscall trace or the later production egress
+guarantee; strace is unavailable here. No host socket is opened by this suite.
+
+## Build boundary rules
+
+`cmake/Portability.cmake` is shared build policy. The standalone platform project
+uses it now; the future top-level static-core build must include it, register
+its complete explicit source/header lists, and call the checks after composing
+targets. Never obtain a build source list with a directory glob. The checker's
+directory walk detects additions missing from those explicit lists, including
+private headers; it does not select objects to compile.
+
+| Rule | Current enforcement |
+| --- | --- |
+| Target selection | `wgc_select_backend` uses `CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR` and target pointer size, never `CMAKE_HOST_*`. Only Linux x86_64 LP64 is supported. A compiler try-compile verifies Linux/x86_64 macros, pointer/long widths, little-endian values and native aggregate size/alignment. Packing changes fail even if metadata still says x86_64. Cache identity includes module bytes, compiler, target, sysroot and per-configuration flags. |
+| Portable C++ objects | `wgc_common_objects` and `wgc_vendor_adapter_objects` create explicit object targets. First-party targets have private `cxx_std_20`, exact C++20 with extensions disabled, and strict diagnostics. Config/policy/orchestration use common interfaces; vendor adapters may include vendor headers, but not native headers or services directly. |
+| Vendor and bridge C | `wgc_vendor_c_objects` retains C17 for the selected noisetun/lwIP source lists; vendor flags remain target-local. `wgc_vendor_bridge_objects` keeps narrow first-party bridges in C17 while checking their direct includes and imports as portable adapters. Keep sodium's independent upstream-configured GNU23 build and CPU dispatch unchanged; do not apply this C17 rule to its source. |
+| Selected backend | `wgc_platform_objects` selects Linux by target identity and keeps native definitions private. `wgc_test_backend` requires BUILD_TESTING and tags a separately linked test target; it cannot satisfy `wgc_require_production_backend`. No platform source or other-OS stub is supplied by these rules. |
+| Exactly one implementation | The production archive calls `wgc_require_production_backend`. Explicit link-graph checks cover direct/transitive targets, LINK_ONLY dependencies and direct TARGET_OBJECTS use. Two native objects, native plus fake, missing backend and test-only production binding are errors. Conditional link/object expressions outside these supported forms fail closed; choose the backend at configure time from the target system. CMake compatible-interface metadata provides an additional guard. |
+| Private build settings | The final boundary check rejects interface include directories, defines, options or compile features on implementation targets. Native SDK paths/switches and vendor settings belong in PRIVATE target properties. The C ABI will supply its own separate installed header usage requirements. |
+
+Call `wgc_add_boundary_checks` last after declaring/linking implementation targets,
+with every owned source root. It checks all common/adapter object targets made by
+these factories automatically; the optional COMMON_OBJECTS list adds custom
+portable object targets. It registers portability-labelled CTest checks and also
+runs source registration/include checks at configure time. Keep every additional
+source/header explicitly registered under COMMON, ADAPTER, VENDOR, BACKEND,
+DEPENDENCY_PORT or TEST. VENDOR is for reviewed upstream C; isolated dependency
+port patches use DEPENDENCY_PORT. Neither role authorizes native dependencies in
+common or portable adapter code. Test wrappers and fixtures remain TEST sources.
+
+Source checks reject direct POSIX/Windows headers, nonliteral or split includes,
+native/architecture/compiler conditionals, known native resource types and
+compiler extensions in portable code. Common angle includes use an explicit
+portable standard-header allowlist; quoted includes must resolve to registered
+common files. Vendor adapter includes remain separate. This is a conservative
+lexical check plus compiler/import evidence, not a complete C++ parser or an
+arbitrary-code confinement mechanism. Standard-library transitive platform work
+and reviewed upstream vendor platform dependencies are not direct core includes.
+
+`CheckImports.cmake` examines every portable object's actual undefined symbols
+for Windows, POSIX synchronization/time/I/O and host socket/resolver calls.
+`CheckCommands.cmake` reads the generated compile database, requires every unit
+to be registered and every registered compiled unit to appear, verifies exact
+`-std=c++20` / `-std=c17`, rejects language overrides (`-x`, `/Tc`, `/Tp`) and
+native/vendor definitions leaking into common compile commands. It checks actual
+generated commands in addition to CMake properties. Use Ninja with compile
+database export for this phase.
+
+When a production static target exists, call
+`wgc_add_production_archive_check` for it. It requires the selected production
+backend and checks archive members/demangled symbols for known fake runtime,
+test controls and network wrappers. This hook is already exercised on an
+isolated composition fixture archive, including Release and deliberately
+contaminated inputs. The deliverable production archive does not exist until
+static-core; that milestone must attach this same hook to the real artifact.
+No assertion about a shipping archive is made here.
+
+Twenty-seven fixture cases exercise clean composition, poisoned build-host fields,
+unsupported target OS/architecture/pointer size, an actual packing ABI mismatch,
+POSIX/Windows includes, native conditional/type leakage, adapter include and
+resolver leakage, common resolver/POSIX/Windows imports, unregistered source,
+backend combinations and omission, fake production selection, private-setting
+leakage, C/C++ language overrides, GNU extensions and test-object archive
+contamination. Clean fixtures compile separate C17 vendor/bridge units and
+C++20 common/adapter/backend/consumer units; their seven checks verify both
+linking and archive inspection. Fixture functions are test composition tags,
+not runtime implementations or platform stubs. Negative cases must fail at the
+intended phase with their named diagnostic. Their configure/build/check logs and
+exact command arguments remain in each build's `boundary-*` directory.
+
+## Local interface, runtime and boundary checks
+
+```sh
+cmake -S tests/platform -B /absolute/scratch/platform-debug -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+cmake --build /absolute/scratch/platform-debug --verbose
+ctest --test-dir /absolute/scratch/platform-debug --output-on-failure \
+  --no-tests=error -L portability
+```
+
+Repeat with Release and a separate build directory, and with Clang where
+available. Eight independent include consumers, one value/ownership test,
+six shared and twelve fake runtime cases, a positive network guard check and a fake
+archive import check remain registered. Three actual source/command/object
+boundary checks and 27 fixture cases bring the suite to 59 tests. They establish
+interface isolation, in-memory runtime behavior and build boundary enforcement;
+they do not execute the declared tunnel, stack, packet, engine or a native UDP
+implementation. Run this accumulated portability suite after each later change.
