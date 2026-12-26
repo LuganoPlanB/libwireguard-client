@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "target": "Linux x86_64, C17 engine, upstream-native libsodium C, C++20 first-party code",
+  "review_date": "2026-12-26",
+  "update_owner": "libwireguard-client maintainers; milestone writer proposes, independent reviewer accepts",
+  "dependencies": [
+    {
+      "name": "noisetun",
+      "origin": "https://github.com/runetale/noisetun.git",
+      "revision": "ce8beedaca9533f500501e3037c7e74c171f74bb",
+      "git_tree": "ffe9f88a1556cacbefcdc0d6d7cc4923b432fe40",
+      "archive": "noisetun-ce8beedaca9533f500501e3037c7e74c171f74bb.tar",
+      "archive_recipe": "git -c tar.umask=0002 archive --format=tar --prefix=noisetun/ ce8beedaca9533f500501e3037c7e74c171f74bb",
+      "sha256": "a15d08672b6ba56be38e3fbe3f8242ad713dcda14d2ef6306e1b2601281eb61f",
+      "licenses": [
+        {"path": "LICENSE", "spdx": "Apache-2.0", "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"},
+        {"path": "NOTICE", "spdx": "Apache-2.0 AND MIT", "sha256": "e9d1a57d2c85ab1f2bf0e13075a7732726bca1b26b3e5b2da7aec405f49cd079"}
+      ],
+      "build": {"language": "C17", "defines": ["_POSIX_C_SOURCE=200809L", "WG_MEMORY_CONSTRAINED=1"], "options": ["WG_USE_OPENSSL=OFF", "static objects only", "Threads::Threads", "-ffunction-sections", "-fdata-sections"], "exclude": ["standard UDP bind", "OS TUN adapters", "tools", "bench", "fuzz", "Wintun binaries"]},
+      "review": {"disposition": "feasibility only; pre-release and unaudited; independent security review blocks production", "source": "README.md:18-19 and SECURITY.md at pinned revision", "advisory_coverage": "public search and upstream policy; no complete advisory inventory established"}
+    },
+    {
+      "name": "lwip",
+      "origin": "https://github.com/lwip-tcpip/lwip.git",
+      "revision": "77dcd25a72509eb83f72b033d219b1d40cd8eb95",
+      "release": "2.2.1",
+      "git_tree": "260547a417890e813eaac769f4fcbdaec75686b2",
+      "archive": "lwip-77dcd25a72509eb83f72b033d219b1d40cd8eb95.tar",
+      "archive_recipe": "git -c tar.umask=0002 archive --format=tar --prefix=lwip/ 77dcd25a72509eb83f72b033d219b1d40cd8eb95",
+      "sha256": "1b4ccd012ae8d696ccb9597f2b042dc2455136c3dd8cddc042536b77b7fc331c",
+      "licenses": [{"path": "COPYING", "spdx": "BSD-3-Clause", "sha256": "ef4aac92e05e87cd1cdc140870ed52206ba03d4a7fe46c1e11d7ffa6c87d252b"}],
+      "build": {"language": "C17", "options": ["static objects only", "NO_SYS=1", "LWIP_SOCKET=0", "LWIP_NETCONN=0", "raw IP netif", "explicit first-party lwipopts.h"], "exclude": ["SNMP", "MQTT", "SMTP", "mDNS", "DHCP", "ARP/Ethernet", "PPP", "6LoWPAN", "host socket adapters"]},
+      "review": {"disposition": "feasibility only; affected release; TCP and DNS gates in docs/dependencies.md block production", "advisories": ["CVE-2026-147166", "CVE-2026-133944", "CVE-2026-8836", "CVE-2026-87121", "CVE-2026-91018"], "advisory_coverage": "focused primary CNA/CISA records; not an exhaustive audit"}
+    },
+    {
+      "name": "libsodium",
+      "origin": "https://download.libsodium.org/libsodium/releases/libsodium-1.0.23.tar.gz",
+      "source_repository": "https://github.com/jedisct1/libsodium.git",
+      "revision": "1.0.23-RELEASE",
+      "git_commit": "b31e16007ab367999aa20228e6e47bb069dd0693",
+      "git_tag_object": "4d3871db9490f069a136fd280ce9a5dc74f22dcd",
+      "archive": "libsodium-1.0.23.tar.gz",
+      "sha256": "7a43b97568d3a6b6dbfe1ccef8f13a7a0a04d8ec06499c0353014d5bfe47adf4",
+      "licenses": [{"path": "LICENSE", "spdx": "ISC", "sha256": "508a76d186356c0dd807a670ef510964f8724557024796a2c426c6c0e19ab683"}],
+      "build": {"language": "upstream C; configure selected GNU23 with GCC 14.2.0 and Clang 19.1.7", "configure": ["--disable-shared", "--enable-static", "--with-pic"], "cflags": "-O2 plus upstream configure-generated flags; no -march=native or custom crypto flags", "link": "exact installed libsodium.a path; never bare -lsodium or pkg-config shared selection"},
+      "review": {"disposition": "selected maintained point release; upstream release published 2026-12-21; native static device probes passed GCC and Clang, Debug and Release", "advisories": ["CVE-2025-69277"], "source": "upstream 1.0.23 release notes and asset digest; includes 1.0.22-stable fixes", "authenticity": "HTTPS upstream download matches separately retrieved GitHub release asset SHA256; detached signature verification not performed"}
+    }
+  ]
+}
