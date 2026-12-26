@@ -5,7 +5,8 @@ private design contracts, not an implemented transport or a public API. The
 standalone `tests/platform` project compiles each header independently using
 strict C++20. `runtime.hpp` declares the portable runtime, exercised by an
 isolated in-memory test backend. CMake boundary rules and deliberate-violation
-tests enforce the separation; Linux implementations follow afterward.
+tests enforce the separation. `src/platform/linux` implements clock, thread,
+mutex, event and cancellation primitives; native UDP follows in outer-udp.
 No additional operating system is implemented here.
 
 ## Source dependencies
@@ -191,7 +192,8 @@ entry callback is an internal worker function, not a transport extension point.
 Clock, thread, mutex, event, cancellation and connected UDP owners are opaque,
 move-only RAII objects. `Lock` is a move-only scoped mutex guard. Native errors
 are translated to `Status`; native resource values and error numbers stay in
-the backend. These functions are declarations, not Linux implementations.
+the backend. UDP is still a declaration; the other primitives have a Linux
+implementation exercised through the same non-UDP shared cases.
 
 | Primitive | Contract |
 | --- | --- |
@@ -289,7 +291,7 @@ private headers; it does not select objects to compile.
 | Target selection | `wgc_select_backend` uses `CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR` and target pointer size, never `CMAKE_HOST_*`. Only Linux x86_64 LP64 is supported. A compiler try-compile verifies Linux/x86_64 macros, pointer/long widths, little-endian values and native aggregate size/alignment. Packing changes fail even if metadata still says x86_64. Cache identity includes module bytes, compiler, target, sysroot and per-configuration flags. |
 | Portable C++ objects | `wgc_common_objects` and `wgc_vendor_adapter_objects` create explicit object targets. First-party targets have private `cxx_std_20`, exact C++20 with extensions disabled, and strict diagnostics. Config/policy/orchestration use common interfaces; vendor adapters may include vendor headers, but not native headers or services directly. |
 | Vendor and bridge C | `wgc_vendor_c_objects` retains C17 for the selected noisetun/lwIP source lists; vendor flags remain target-local. `wgc_vendor_bridge_objects` keeps narrow first-party bridges in C17 while checking their direct includes and imports as portable adapters. Keep sodium's independent upstream-configured GNU23 build and CPU dispatch unchanged; do not apply this C17 rule to its source. |
-| Selected backend | `wgc_platform_objects` selects Linux by target identity and keeps native definitions private. `wgc_test_backend` requires BUILD_TESTING and tags a separately linked test target; it cannot satisfy `wgc_require_production_backend`. No platform source or other-OS stub is supplied by these rules. |
+| Selected backend | `wgc_platform_objects` selects Linux by target identity and keeps native definitions private. `wgc_test_backend` requires BUILD_TESTING and tags a separately linked test target; it cannot satisfy `wgc_require_production_backend`. The platform harness explicitly lists the Linux runtime source; no other-OS stub is supplied. |
 | Exactly one implementation | The production archive calls `wgc_require_production_backend`. Explicit link-graph checks cover direct/transitive targets, LINK_ONLY dependencies and direct TARGET_OBJECTS use. Two native objects, native plus fake, missing backend and test-only production binding are errors. Conditional link/object expressions outside these supported forms fail closed; choose the backend at configure time from the target system. CMake compatible-interface metadata provides an additional guard. |
 | Private build settings | The final boundary check rejects interface include directories, defines, options or compile features on implementation targets. Native SDK paths/switches and vendor settings belong in PRIVATE target properties. The C ABI will supply its own separate installed header usage requirements. |
 
@@ -361,3 +363,94 @@ boundary checks and 27 fixture cases bring the suite to 59 tests. They establish
 interface isolation, in-memory runtime behavior and build boundary enforcement;
 they do not execute the declared tunnel, stack, packet, engine or a native UDP
 implementation. Run this accumulated portability suite after each later change.
+
+## Linux runtime primitives
+
+`src/platform/linux/runtime.cpp` uses `pthread_create`/`pthread_join` and
+error-checking pthread mutexes, linked privately through `Threads::Threads`.
+Worker exceptions become `system_error` after join. Move assignment joins the
+old worker first; the caller must cancel all its waits before assignment or
+destruction. No asynchronous pthread cancellation or process signal change is
+used. Clock readings use `CLOCK_MONOTONIC`; protocol wall readings separately
+use `CLOCK_REALTIME`.
+
+Events and cancellation each own a nonblocking, close-on-exec eventfd. An
+eventfd read drains accumulated wakes; an atomic pending bit supplies C++
+acquire/release publication and preserves one coalesced notification.
+Cancellation publishes a sticky atomic flag and leaves
+its wake descriptor readable, so every associated poll waiter wakes without a
+registration list or lost registration race. Events poll their own descriptor
+and the cancellation descriptor. Every readiness, spurious wake, timeout or
+EINTR rechecks cancellation, pending signal and the original absolute deadline.
+Poll durations round upward to milliseconds and cap at `INT_MAX`; larger
+deadlines are handled in successive intervals. Descriptor guards treat zero as
+owned and never retry Linux close after EINTR, avoiding descriptor-reuse races.
+
+Initialization builds a private candidate and publishes only after acquisition
+succeeds. Descriptor and allocation pressure map to `exhausted`, permissions to
+`denied`, invalid operations to `invalid_argument`, and other native failures to
+`system_error`. Partial state is released before returning and initialization
+may be retried. Cleanup requires quiescence and follows cancel → join → destroy
+event/cancellation/lock/clock; it never closes an application-owned descriptor.
+No engine portability patch is necessary for these primitives; vendor pthread,
+futex, timer and eventfd assumptions remain isolated and retain the accepted
+device-probe and future lifecycle gates.
+
+Run the native primitive lane with the platform configure/build above, then
+`ctest --test-dir /absolute/scratch/platform-debug --output-on-failure
+--no-tests=error -L linux-port`. Five shared cases cover clock ownership, thread
+join/exception containment, scoped nonrecursive locking, wake-before-wait and
+cancel-before-wait. Seven native cases cover signal/cancel during poll, one
+cancellation waking multiple events, injected EINTR with original-deadline
+expiry, descriptor zero/reuse, failed startup/retry, and move/repeated wake
+cleanup. The interruption is deterministic linker-level fault injection, not
+an installed signal handler. A thirteenth check inspects actual `nm`/`readelf`
+imports: only libc, libstdc++, libgcc_s, optional libm and legacy pthread/rt
+system libraries are permitted for an ordinary probe. Required primitive
+imports are checked on the actual backend object before executable sanitizer
+interposition. The Clang ASan/UBSan test lane additionally permits glibc's
+libresolv only when that backend object imports `__asan_init`; this dependency
+belongs to the test instrumentation, not the ordinary backend. Current glibc resolves pthread/clock services
+in libc. There is no third-party runtime, driver, privileged capability or
+daemon requirement. These checks do not claim UDP or tunnel behavior or syscall
+confinement.
+
+## Native Linux shutdown qualification
+
+The same `linux-port` CTest label also runs three cases from the test-only
+`linux_shutdown` executable. They use the actual backend, with a linker poll
+observer to make wait and race preconditions visible. All waits and gates have
+two-second deadlines; CTest also bounds each case to 30 seconds. Scope cleanup
+releases every held gate and requests cancellation before joining workers,
+including assertion failure. Actor contexts and observation state outlive joins.
+
+- `linux-port-shutdown-race` runs 64 notify/cancel races. Each waiter reaches
+  native poll before two actor threads are held at a common start gate. Both
+  actor operations finish before the observer releases the ready poll. The
+  wait must report cancellation, retain the pending event for a fresh token,
+  consume that signal once, and settle all three threads. Descriptor and thread
+  counts return to baseline after each round. An additional injected exception
+  while both actors are held proves scope cleanup releases both actors, cancels
+  the waiter and joins all three before destroying their contexts.
+- `linux-port-shutdown-deadline` expires eight real monotonic deadlines and
+  verifies the observed clock is never earlier than the requested deadline.
+- `linux-port-shutdown-cycles` creates clock, mutex, cancellation, event and
+  thread owners 1000 times. Each worker reaches native poll; scope destruction
+  requests cancellation before the Thread member's joining destructor, while
+  wait resources are alive. All 1000 results must be cancelled and `/proc/self/fd`
+  and `/proc/self/task` counts must return to the exact baseline after each cycle.
+
+Race and cycle cases keep an independently owned, unprivileged loopback UDP
+socket in the same process, exchanging a synthetic sequence value after every
+cleanup (1001 exchanges in the cycle case). Test-only application code installs
+a SIGUSR1 handler, snapshots every queryable signal disposition, and checks
+handler pointers, flags and masks after cleanup; SIGUSR1 remains callable. The
+original application disposition is restored on exit. The backend never installs
+a handler. These native tests establish primitive lifetime isolation, not a
+library UDP transport or an egress guarantee. The native imports probe remains
+separate from application socket/signal calls in the shutdown harness.
+
+All 16 native checks run alongside the 59 accumulated portability checks.
+The standalone project also configures/builds with `BUILD_TESTING=OFF`:
+source registration remains complete while fake backends, native test harnesses
+and their wrappers are absent from its compile graph and output artifacts.

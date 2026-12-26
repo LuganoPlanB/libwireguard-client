@@ -62,9 +62,11 @@ bool run_shared_case(std::string_view name) {
         Cancellation cancel;
         Event event;
         expect(event.signal(), Status::closed, "empty signal");
+        expect(event.wait({}, cancel), Status::closed, "empty event wait");
         expect(clock.initialize(), Status::ok, "clock init");
-        expect(cancel.initialize(), Status::ok, "cancel init");
         expect(event.initialize(), Status::ok, "event init");
+        expect(event.wait({}, cancel), Status::invalid_argument, "uninitialized cancellation argument");
+        expect(cancel.initialize(), Status::ok, "cancel init");
         expect(event.signal(), Status::ok, "signal before wait");
         expect(event.signal(), Status::ok, "coalesce signal");
         Event moved(std::move(event));
@@ -84,6 +86,7 @@ bool run_shared_case(std::string_view name) {
         expect(event.wait({}, cancel), Status::cancelled, "cancel priority over signal/expiry");
         Cancellation moved(std::move(cancel));
         require(moved.requested() && !cancel.requested(), "moved cancellation");
+#ifndef WGC_RUNTIME_PRIMITIVES_ONLY
     } else if (name == "udp-invalid-lengths") {
         Udp udp;
         Cancellation cancel;
@@ -107,6 +110,7 @@ bool run_shared_case(std::string_view name) {
         expect(udp.send(bytes), Status::closed, "moved-from UDP");
         moved.close(); moved.close();
         expect(moved.send(bytes), Status::closed, "closed UDP");
+#endif
     } else return false;
     return true;
 }
