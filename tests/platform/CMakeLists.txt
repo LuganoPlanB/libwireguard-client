@@ -15,10 +15,13 @@ wgc_select_backend(WGC_SELECTED_BACKEND)
 
 get_filename_component(WGC_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(WGC_TEST_FILES values.cpp fake_runtime.cpp fake_contract.cpp shared_contract.cpp
-  network_guard.cpp network_guard_test.cpp fake_control.hpp contract_cases.hpp network_guard.hpp)
+  network_guard.cpp network_guard_test.cpp fake_control.hpp contract_cases.hpp network_guard.hpp
+  linux_runtime.cpp linux_shutdown.cpp)
 foreach(file IN LISTS WGC_TEST_FILES)
   wgc_register_files(TEST "${CMAKE_CURRENT_LIST_DIR}/${file}")
 endforeach()
+wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/runtime.cpp"
+  "${WGC_ROOT}/src/platform/linux/native.hpp")
 # Explicit registration; each header is the first and only project include.
 set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime)
 foreach(interface IN LISTS WGC_PRIVATE_INTERFACES)
@@ -72,6 +75,43 @@ if(BUILD_TESTING)
     -P "${CMAKE_CURRENT_LIST_DIR}/CheckFakeImports.cmake")
   set_tests_properties(portability-network-guard portability-fake-imports
     PROPERTIES LABELS portability TIMEOUT 5)
+endif()
+
+# Linux primitives share the portable contracts; UDP remains in outer-udp.
+if(BUILD_TESTING)
+  wgc_platform_objects(wgc_linux_primitives "${WGC_ROOT}/src/platform/linux/runtime.cpp")
+  target_include_directories(wgc_linux_primitives PRIVATE "${WGC_ROOT}/src")
+  target_link_libraries(wgc_linux_primitives PRIVATE Threads::Threads)
+  add_executable(linux_runtime linux_runtime.cpp shared_contract.cpp)
+  target_include_directories(linux_runtime PRIVATE "${WGC_ROOT}/src")
+  target_compile_definitions(linux_runtime PRIVATE WGC_RUNTIME_PRIMITIVES_ONLY=1)
+  target_link_libraries(linux_runtime PRIVATE wgc_linux_primitives Threads::Threads)
+  wgc_configure_cpp_target(linux_runtime TEST)
+  wgc_require_production_backend(linux_runtime)
+  foreach(api IN ITEMS eventfd pthread_create poll)
+    target_link_options(linux_runtime PRIVATE "LINKER:--wrap=${api}")
+  endforeach()
+  foreach(case IN ITEMS clock-owner thread-join scoped-lock wake-before-wait
+      cancel-before-wait cancel-during-wait signal-during-wait cancel-multiple-waits
+      interrupted-wait descriptor-zero-reuse partial-startup move-assignment)
+    add_test(NAME linux-port-${case} COMMAND linux_runtime "${case}")
+    set_tests_properties(linux-port-${case} PROPERTIES LABELS linux-port TIMEOUT 10)
+  endforeach()
+  add_test(NAME linux-port-imports COMMAND "${CMAKE_COMMAND}"
+    "-DNM=${CMAKE_NM}" "-DREADELF=${CMAKE_READELF}" "-DEXECUTABLE=$<TARGET_FILE:linux_runtime>"
+    "-DOBJECT=$<TARGET_OBJECTS:wgc_linux_primitives>"
+    -P "${CMAKE_CURRENT_LIST_DIR}/CheckLinuxImports.cmake")
+  set_tests_properties(linux-port-imports PROPERTIES LABELS linux-port TIMEOUT 5)
+  add_executable(linux_shutdown linux_shutdown.cpp)
+  target_include_directories(linux_shutdown PRIVATE "${WGC_ROOT}/src")
+  target_link_libraries(linux_shutdown PRIVATE wgc_linux_primitives Threads::Threads)
+  target_link_options(linux_shutdown PRIVATE "LINKER:--wrap=poll")
+  wgc_configure_cpp_target(linux_shutdown TEST)
+  wgc_require_production_backend(linux_shutdown)
+  foreach(case IN ITEMS race deadline cycles)
+    add_test(NAME linux-port-shutdown-${case} COMMAND linux_shutdown "${case}")
+    set_tests_properties(linux-port-shutdown-${case} PROPERTIES LABELS linux-port TIMEOUT 30)
+  endforeach()
 endif()
 
 # A concrete common object makes import checks execute before production .cpp
