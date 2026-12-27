@@ -26,6 +26,8 @@
 #define MEM_SIZE (64 * 1024)
 #define TCP_MSS 1360
 #define MEMP_NUM_TCP_SEG 48
+#define MEMP_NUM_SYS_TIMEOUT 64
+#define LWIP_SUPPORT_CUSTOM_PBUF 1
 #define TCP_WND (8 * TCP_MSS)
 #define TCP_SND_BUF (8 * TCP_MSS)
 #define LWIP_STATS 0

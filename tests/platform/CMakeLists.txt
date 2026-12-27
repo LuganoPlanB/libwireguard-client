@@ -29,6 +29,9 @@ wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/config_backend.cpp")
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/bind.cpp" "${WGC_ROOT}/src/bind_bridge.c"
   "${WGC_ROOT}/src/bind_bridge.h")
 wgc_register_files(COMMON "${WGC_ROOT}/src/bind.hpp")
+wgc_register_files(ADAPTER "${WGC_ROOT}/src/packets.cpp" "${WGC_ROOT}/src/packets_bridge.c"
+  "${WGC_ROOT}/src/packets_bridge.h" "${WGC_ROOT}/src/owner.cpp")
+wgc_register_files(COMMON "${WGC_ROOT}/src/packets.hpp")
 wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/udp.cpp")
 wgc_register_files(COMMON "${WGC_ROOT}/include/wireguard_client.h")
 set(WGC_TEST_FILES values.cpp fake_runtime.cpp fake_contract.cpp shared_contract.cpp
@@ -93,6 +96,27 @@ target_include_directories(interface_packet_validation PRIVATE "${WGC_ROOT}/src"
 wgc_configure_cpp_target(interface_packet_validation TEST)
 add_test(NAME portability-interface-packet_validation COMMAND interface_packet_validation)
 set_tests_properties(portability-interface-packet_validation PROPERTIES LABELS portability TIMEOUT 5)
+
+set(packets_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_packets.cpp")
+file(WRITE "${packets_source}" "#include \"packets.hpp\"\nint main() { return 0; }\n")
+add_executable(interface_packets "${packets_source}")
+target_include_directories(interface_packets PRIVATE "${WGC_ROOT}/src")
+wgc_configure_cpp_target(interface_packets TEST)
+add_test(NAME portability-interface-packets COMMAND interface_packets)
+set_tests_properties(portability-interface-packets PROPERTIES LABELS portability TIMEOUT 5)
+foreach(language IN ITEMS c cpp)
+  set(packets_bridge_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_packets_bridge.${language}")
+  file(WRITE "${packets_bridge_source}" "#include \"packets_bridge.h\"\nint main(void) { return 0; }\n")
+  add_executable(interface_packets_bridge_${language} "${packets_bridge_source}")
+  target_include_directories(interface_packets_bridge_${language} PRIVATE "${WGC_ROOT}/src")
+  set_target_properties(interface_packets_bridge_${language} PROPERTIES C_STANDARD 17
+    C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
+  target_compile_options(interface_packets_bridge_${language} PRIVATE
+    $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Werror;-pedantic-errors>)
+  wgc_configure_cpp_target(interface_packets_bridge_${language} TEST)
+  add_test(NAME portability-interface-packets-bridge-${language} COMMAND interface_packets_bridge_${language})
+  set_tests_properties(portability-interface-packets-bridge-${language} PROPERTIES LABELS portability TIMEOUT 5)
+endforeach()
 
 add_executable(interface_values values.cpp)
 target_include_directories(interface_values PRIVATE "${WGC_ROOT}/src")

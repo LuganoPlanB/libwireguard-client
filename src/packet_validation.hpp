@@ -3,6 +3,7 @@
 #include "internal/config.hpp"
 #include <array>
 #include <span>
+#include <utility>
 
 namespace wgc {
 enum class InnerProtocol : std::uint8_t { tcp = 6, udp = 17 };
@@ -23,6 +24,30 @@ struct PacketCounters {
 // This is permission metadata, not a TCP stack, flow handle or transport API.
 class PacketPolicy final {
 public:
+    // Non-owning, move-only admission ticket. Preparing never changes TX
+    // permission/signatures/counters; commit once only after transport admission.
+    class Transmission {
+    public:
+        Transmission() noexcept = default;
+        Transmission(Transmission&& other) noexcept { *this = std::move(other); }
+        Transmission& operator=(Transmission&& other) noexcept {
+            if (this != &other) {
+                policy_ = std::exchange(other.policy_, nullptr);
+                id_ = other.id_; transport_ = other.transport_; length_ = other.length_;
+                signature_ = other.signature_;
+            }
+            return *this;
+        }
+        Transmission(const Transmission&) = delete;
+        Transmission& operator=(const Transmission&) = delete;
+    private:
+        friend class PacketPolicy;
+        PacketPolicy* policy_{};
+        FlowId id_{};
+        std::array<std::byte, 8> transport_{};
+        std::size_t length_{};
+        bool signature_{};
+    };
     explicit PacketPolicy(const ConfigView&) noexcept;
     PacketPolicy(const PacketPolicy&) = delete;
     PacketPolicy& operator=(const PacketPolicy&) = delete;
@@ -32,6 +57,8 @@ public:
     // Success supplies the associated live flow. Failure clears it and records
     // one sanitized reason; callers drop rather than retrying on the host.
     [[nodiscard]] Status validate(PacketDirection, std::span<const std::byte>, FlowId& out) noexcept;
+    [[nodiscard]] Status prepare_transmit(std::span<const std::byte>, Transmission&) noexcept;
+    [[nodiscard]] Status commit_transmit(Transmission&) noexcept;
     [[nodiscard]] const PacketCounters& counters() const noexcept { return counters_; }
 private:
     struct Signature {
@@ -52,6 +79,7 @@ private:
     [[nodiscard]] Flow* find(InnerProtocol, const Endpoint& source, const Endpoint& destination,
                             PacketDirection) noexcept;
     [[nodiscard]] Status drop(PacketDirection, PacketDrop) noexcept;
+    [[nodiscard]] Status check(PacketDirection, std::span<const std::byte>, FlowId&, Transmission*) noexcept;
 };
 }
 #endif

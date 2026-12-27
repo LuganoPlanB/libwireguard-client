@@ -48,15 +48,18 @@ bool run_shared_case(std::string_view name) {
         Mutex mutex;
         Lock first;
         expect(Lock::acquire(mutex, first), Status::closed, "empty mutex");
+        expect(Lock::try_acquire(mutex, first), Status::closed, "empty try mutex");
         expect(mutex.initialize(), Status::ok, "mutex init");
         {
             Lock held;
             expect(Lock::acquire(mutex, held), Status::ok, "acquire");
             expect(Lock::acquire(mutex, held), Status::invalid_argument, "occupied guard");
+            expect(Lock::try_acquire(mutex, held), Status::invalid_argument, "occupied try guard");
+            expect(mutex.try_lock(), Status::exhausted, "nonwaiting busy mutex");
             expect(mutex.lock(), Status::invalid_argument, "nonrecursive mutex");
             Lock moved(std::move(held));
         }
-        expect(Lock::acquire(mutex, first), Status::ok, "scope unlocked");
+        expect(Lock::try_acquire(mutex, first), Status::ok, "scope unlocked try acquisition");
     } else if (name == "wake-before-wait") {
         Clock clock;
         Cancellation cancel;
