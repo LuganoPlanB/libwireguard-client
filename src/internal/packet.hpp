@@ -5,8 +5,9 @@
 #include <span>
 
 namespace wgc {
-// Owns bytes only, never a pbuf or vendor allocation. Pool/budget and maximum
-// size are checked by copy before allocation. No queued borrowed spans.
+// Owns bytes only, never a pbuf or vendor allocation. Copy checks the individual
+// maximum before allocation; queues separately enforce packet/byte budgets.
+// No queued borrowed spans. Failure clears out; copying out's own bytes is safe.
 class Packet {
 public:
     Packet() noexcept;

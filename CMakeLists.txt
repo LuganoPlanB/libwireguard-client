@@ -63,6 +63,29 @@ target_compile_options(wgc_bind_bridge PRIVATE -Wall -Wextra -Werror -pedantic-e
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/bind.hpp")
 wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/bind_bridge.h")
 target_link_libraries(wireguard-client PRIVATE wgc_bind wgc_bind_bridge)
+wgc_vendor_adapter_objects(wgc_packets "${CMAKE_CURRENT_SOURCE_DIR}/src/packets.cpp")
+target_include_directories(wgc_packets PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  "${WGC_BUNDLE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include"
+  "${WGC_SODIUM_PREFIX}/include")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/packets.cpp"
+  PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
+wgc_vendor_bridge_objects(wgc_packets_bridge "${CMAKE_CURRENT_SOURCE_DIR}/src/packets_bridge.c")
+target_include_directories(wgc_packets_bridge PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${nt}/include")
+target_compile_definitions(wgc_packets_bridge PRIVATE _POSIX_C_SOURCE=200809L)
+target_compile_options(wgc_packets_bridge PRIVATE -Wall -Wextra -Werror -pedantic-errors)
+wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/packets.hpp")
+wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/packets_bridge.h")
+target_link_libraries(wireguard-client PRIVATE wgc_packets wgc_packets_bridge)
+wgc_vendor_adapter_objects(wgc_owner "${CMAKE_CURRENT_SOURCE_DIR}/src/owner.cpp")
+target_include_directories(wgc_owner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include" "${WGC_SODIUM_PREFIX}/include")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/owner.cpp"
+  PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
+target_link_libraries(wireguard-client PRIVATE wgc_owner)
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/packets.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/runtime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/vendor_driver.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/vendor_driver.h")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/udp.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/vendor_driver.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/vendor_driver.h")
@@ -89,9 +112,11 @@ if(BUILD_TESTING)
   add_subdirectory(tests/api)
   add_subdirectory(tests/policy)
   add_subdirectory(tests/bind)
+  add_subdirectory(tests/owner)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api" "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")

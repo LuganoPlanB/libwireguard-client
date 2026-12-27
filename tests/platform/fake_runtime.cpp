@@ -151,6 +151,16 @@ Status Mutex::lock() noexcept {
         return Status::ok;
     } catch (...) { return Status::system_error; }
 }
+Status Mutex::try_lock() noexcept {
+    if (!impl_) return Status::closed;
+    try {
+        std::unique_lock lock(state.mutex, std::try_to_lock);
+        if (!lock.owns_lock() || impl_->locked) return Status::exhausted;
+        impl_->locked = true;
+        impl_->owner = std::this_thread::get_id();
+        return Status::ok;
+    } catch (...) { return Status::system_error; }
+}
 void Mutex::unlock() noexcept {
     std::lock_guard lock(state.mutex);
     if (impl_ && impl_->locked && impl_->owner == std::this_thread::get_id()) {

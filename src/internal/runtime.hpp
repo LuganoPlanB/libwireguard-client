@@ -54,6 +54,8 @@ public:
     Mutex& operator=(const Mutex&) = delete;
     [[nodiscard]] Status initialize() noexcept;
     [[nodiscard]] Status lock() noexcept;
+    // One nonwaiting attempt. Busy (including self-owned) returns exhausted.
+    [[nodiscard]] Status try_lock() noexcept;
     void unlock() noexcept; // owning thread only
 private:
     struct Impl;
@@ -77,6 +79,12 @@ public:
     [[nodiscard]] static Status acquire(Mutex& mutex, Lock& out) noexcept {
         if (out.mutex_) return Status::invalid_argument;
         const auto status = mutex.lock();
+        if (status == Status::ok) out.mutex_ = &mutex;
+        return status;
+    }
+    [[nodiscard]] static Status try_acquire(Mutex& mutex, Lock& out) noexcept {
+        if (out.mutex_) return Status::invalid_argument;
+        const auto status = mutex.try_lock();
         if (status == Status::ok) out.mutex_ = &mutex;
         return status;
     }

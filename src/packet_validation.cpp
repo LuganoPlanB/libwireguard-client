@@ -153,6 +153,25 @@ Status PacketPolicy::drop(PacketDirection direction, PacketDrop reason) noexcept
 }
 
 Status PacketPolicy::validate(PacketDirection direction, std::span<const std::byte> bytes, FlowId& out) noexcept {
+    return check(direction, bytes, out, nullptr);
+}
+Status PacketPolicy::prepare_transmit(std::span<const std::byte> bytes, Transmission& ticket) noexcept {
+    ticket = Transmission{};
+    FlowId id;
+    return check(PacketDirection::transmit, bytes, id, &ticket);
+}
+Status PacketPolicy::commit_transmit(Transmission& ticket) noexcept {
+    if (ticket.policy_ != this) return Status::invalid_argument;
+    ticket.policy_ = nullptr;
+    for (auto& flow : flows_) if (flow.id.value != 0 && flow.id.value == ticket.id_.value) {
+        if (ticket.signature_) flow.transmitted = {ticket.transport_, ticket.length_, true};
+        increment(counters_.transmitted);
+        return Status::ok;
+    }
+    return Status::denied;
+}
+Status PacketPolicy::check(PacketDirection direction, std::span<const std::byte> bytes, FlowId& out,
+                          Transmission* ticket) noexcept {
     out = {};
     if (direction != PacketDirection::transmit && direction != PacketDirection::receive_authenticated)
         return Status::invalid_argument;
@@ -197,13 +216,19 @@ Status PacketPolicy::validate(PacketDirection direction, std::span<const std::by
             if (!sending && (((flags & 2) && !(flags & 0x10)) || !(flags & 0x14)))
                 return drop(direction, PacketDrop::unsolicited);
         }
-        auto& signature = sending ? flow->transmitted : flow->received;
-        std::copy_n(packet.transport.begin(), 8, signature.transport.begin());
-        signature.length = packet.length;
-        signature.valid = true;
+        if (ticket) {
+            std::copy_n(packet.transport.begin(), 8, ticket->transport_.begin());
+            ticket->length_ = packet.length; ticket->signature_ = true;
+        } else {
+            auto& signature = sending ? flow->transmitted : flow->received;
+            std::copy_n(packet.transport.begin(), 8, signature.transport.begin());
+            signature.length = packet.length;
+            signature.valid = true;
+        }
     }
     out = flow->id;
-    increment(sending ? counters_.transmitted : counters_.received);
+    if (ticket) { ticket->policy_ = this; ticket->id_ = flow->id; }
+    else increment(sending ? counters_.transmitted : counters_.received);
     return Status::ok;
 }
 }

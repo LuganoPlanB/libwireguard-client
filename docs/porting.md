@@ -3,10 +3,11 @@
 Linux x86_64 is the only client target. Implemented pieces include the C error
 and configuration utilities, owned configuration snapshot, exception guards and
 runtime primitives. Transport facades remain private design contracts. The
-standalone `tests/platform` project compiles all fifteen portable private headers
-in `src/internal`, `src/config.hpp`, `src/packet_validation.hpp` and `src/bind.hpp` independently as the first and only project
-include under strict C++20. The private `bind_bridge.h` also has separate C17
-and C++20 isolation consumers. `internal/config.hpp` and `config.hpp` have distinct
+standalone `tests/platform` project compiles all sixteen portable private headers
+in `src/internal`, `src/config.hpp`, `src/packet_validation.hpp`, `src/bind.hpp`
+and `src/packets.hpp` independently as the first and only project include under
+strict C++20. The private `bind_bridge.h` and `packets_bridge.h` each have separate
+C17 and C++20 isolation consumers. `internal/config.hpp` and `config.hpp` have distinct
 consumers for their borrowed-view and owned-snapshot interfaces. `runtime.hpp`
 declares the portable runtime, exercised by the isolated in-memory backend and
 real Linux implementation. CMake boundary rules and deliberate-violation tests
@@ -228,7 +229,7 @@ argument/ownership case; native loopback and fault cases cover socket behavior.
 | Clock | All initialized clocks use the same backend monotonic epoch, in unsigned nanoseconds. An empty clock clears output and returns closed. `Deadline` is absolute: zero expires immediately; UINT64_MAX is the largest finite deadline. Construct deadlines with checked/saturating arithmetic. Backend waits round sub-resolution durations upward and never time out early; after interruption they recompute remaining duration from the original absolute deadline. |
 | Wall time | Separate Unix seconds plus normalized nanoseconds in [0, 1000000000), only for protocol timestamps. Wall time changes do not move deadlines. No conversion of wall time to a monotonic deadline. |
 | Thread | Start publishes one joinable worker only after successful creation; null entry or a second start is invalid. The context outlives join. Entry exceptions are caught at the worker boundary; join reports system_error after joining and clearing the owner. Empty/repeated join succeeds. Self-join is invalid; destruction on the worker itself is forbidden. Cancel/release all waits before a joining destructor or move assignment. |
-| Mutex and Lock | Nonrecursive, exclusive, acquire/release visibility. Initialize before use; recursive acquisition returns invalid_argument. A held Lock unlocks on scope exit and moves only on its owning thread. Unlock requires the owning thread. Destroy/move a mutex only when unlocked and no waiters exist. A Lock must be destroyed before its mutex. |
+| Mutex and Lock | Nonrecursive, exclusive, acquire/release visibility. Initialize before use; recursive blocking acquisition returns invalid_argument. `try_lock`/`Lock::try_acquire` makes one nonwaiting attempt and returns exhausted if busy, including self-owned. A held Lock unlocks on scope exit and moves only on its owning thread. Unlock requires the owning thread. Destroy/move a mutex only when unlocked and no waiters exist. A Lock must be destroyed before its mutex. |
 | Event | One waiter per event; one coalescing pending bit with auto-reset on successful wait. Signal-before-wait persists. Repeat signals need not count separately. Cancellation wins over pending signal, which wins over expired deadline. Spurious wakeups are hidden. Signal and cancellation predicate updates synchronize with wait registration so no wake can be lost. |
 | Cancellation | Sticky, idempotent request; wakes every associated event/UDP wait. May be requested before or during a wait. No reset; replace the owner only after all users join. Cancellation object outlives every wait using it. |
 | UDP | Open binds one numeric immutable peer; a second open cannot rebind it. Validate nonzero port, known family, nonzero address and zero IPv4 tail. One receiver and one sender may run concurrently; multiple senders serialize above this boundary. Send has no destination parameter, never retains a borrowed span and accepts a complete datagram or returns an error. Empty or over-65507-byte datagrams are invalid. No partial success or host fallback. Backpressure returns exhausted; send does not block indefinitely. |
@@ -386,12 +387,12 @@ ctest --test-dir /absolute/scratch/platform-debug --output-on-failure \
 ```
 
 Repeat with Release and a separate build directory, and with Clang where
-available. Fifteen independent C++ header consumers, two C/C++ bridge-header
+available. Sixteen independent C++ header consumers, four C/C++ bridge-header
 consumers, one value/ownership test,
 six shared and twelve fake runtime cases, a positive network guard check and a fake
 archive import check remain registered. Three actual source/command/object
 boundary checks plus five API/config/policy/packet-validation common-object import checks and 27 fixture
-cases bring the portability suite to 73 tests. They establish
+cases bring the portability suite to 76 tests. They establish
 interface isolation, in-memory runtime behavior and build boundary enforcement;
 they do not execute the declared tunnel, stack, packet, engine or a native UDP
 implementation. Run this accumulated portability suite after each later change.
@@ -482,14 +483,14 @@ a handler. These native tests establish primitive lifetime isolation, not a
 library UDP transport or an egress guarantee. The native imports probe remains
 separate from application socket/signal calls in the shutdown harness.
 
-All 16 native checks run alongside the 73 accumulated portability checks,
-including both pure policy objects' import checks, for 89 standalone tests in total.
+All 16 native checks run alongside the 76 accumulated portability checks,
+including both pure policy objects' import checks, for 92 standalone tests in total.
 The standalone project also configures/builds with `BUILD_TESTING=OFF`:
 source registration remains complete while fake backends, native runtime test
 harnesses and their wrappers are absent from its compile graph and output
-artifacts. The fifteen C++ header consumers, two bridge-header consumers, value
+artifacts. The sixteen C++ header consumers, four bridge-header consumers, value
 consumer, common probe and five common API/config/policy/packet-validation
-objects remain compiled: 24 units in this OFF lane.
+objects remain compiled: 27 units in this OFF lane.
 
 ## Private lwIP clock adapter
 
@@ -687,3 +688,157 @@ No post-failure payload reaches the peer. Shutdown completes within one
 second and descriptor counts return to baseline. The owner still must cancel
 and join users before releasing resources; no transport recovery or host fallback
 is introduced.
+
+## Bounded inner packet adapter
+
+`src/packets.*` and its narrow C17 `packets_bridge.*` implement the locked
+`wg_tun_ops_t` memory interface. One engine TUN reader may block waiting for
+outbound bytes; engine receive workers may concurrently write authenticated
+ingress. Neither callback enters lwIP, validates mutable flow metadata, retains
+vendor buffers or releases vendor allocations. The owner alone calls `output`
+and `receive`, serializing those methods with its `PacketPolicy`. The snapshot,
+policy and owner wake context remain alive through all callbacks and joins.
+
+Each direction owns a fixed byte ring and 256 fixed packet-length slots. The
+configured packet and byte caps are both checked before admission; production
+snapshots select 256 packets and 1MiB per direction. Each ring preallocates its
+configured byte cap at initialization, with no packet-path heap allocation.
+Only queued payload bytes count toward its byte occupancy; fixed metadata,
+runtime resources and bounded owner stack staging are separate overhead.
+Move-only unique owners release both rings after workers join. `Packet::copy`
+also implements the independent move-only counted-byte facade: it checks its
+individual maximum before allocation, owns its copy and releases moved/rejected
+storage once. It does not replace queue admission or grant an unbounded queue.
+
+Output borrows a pbuf chain, copies exactly `tot_len` using
+`pbuf_copy_partial`, then checks policy and admits a complete packet. It never
+retains a pbuf reference, transfers one to a worker or frees it: the stack owner
+retains the original release obligation. Output makes one portable try-lock
+attempt. A busy worker lock or full ring returns counted `exhausted` pressure,
+without waiting or changing policy/queue state. Owner-only lock-free atomic
+rejection/contended-pressure counters need no worker lock, including malformed
+output. The netif integration must map that status to lwIP pressure. Owner
+dequeue uses nonwaiting try-lock attempts. Known pending RX arms a release wake
+and retries once; continued contention returns `contended`, while empty RX
+returns `exhausted`. See the owner wake contract below.
+Queue locks cover bounded copies/metadata only; no
+callback, event wait or join occurs while locked.
+
+The engine read supplies total buffer capacity including headroom; the adapter
+copies after `offset` and returns packet length excluding headroom. The engine
+write supplies lengths including `offset`; the adapter subtracts it before
+copying. These asymmetric conventions were checked in the locked
+`wg_send.c` and `wg_receive.c` call sites as well as `wg_tun_linux.c`.
+Batch size is one on read. Write validates all elements of an engine batch
+(up to 128) before copying; pressure can admit a prefix and drops the remaining
+suffix without retry. The pressure counter counts refused admission requests;
+the dropped counter separately counts every packet in the valid batch's refused
+suffix. A write with no admitted packet returns -1. Engine
+storage always remains engine-owned, including dropped packets. Ingress wakes
+the owner after unlocking; owner dequeue copies into bounded caller staging and
+applies policy before publishing bytes. Empty dequeue returns `exhausted`.
+
+Cancel and the vendor close callback atomically close admission, purge queued
+payloads, request sticky cancellation and signal the owner. Blocked read wakes
+and returns zero, including subsequent reads. Close never waits for space or a
+consumer and never destroys callback state. Destroy the adapter only after
+engine and owner users join. Occupancy, high-water marks and saturating pressure
+or rejection counters contain no packet data. No worker holds an lwIP allocation
+in this copy-based adapter, so there is no foreign-thread pbuf release to defer.
+Terminal runtime failures latch their first `status`, close admission and wake
+waiters. Engine orchestration must observe that status and stop; queue pressure
+and policy drops remain ordinary loss. A native wait failure ends the read
+without an unbounded retry or silent recovery. Owner failure paths signal
+cancellation without reacquiring a worker lock; control cleanup purges any
+remaining queue storage after users settle. Internal wake functions are required
+to be nonwaiting and cannot call application code.
+
+The `packet-loop` label currently covers chained pbuf copying and release,
+MTU/MTU+1, policy denial, independent packet/byte pressure, byte-ring wrap,
+engine offset/batch conventions, empty ingress, allocation-failure cleanup and
+observed close races. A contention test pauses a worker after actual queue-lock
+acquisition and requires valid/invalid output, dequeue and a faulted owner
+try-lock to complete before release. Refused output changes neither permission
+metadata nor queue contents. A valid differentiated multi-entry vendor write
+checks complete and partial admission, FIFO prefixes, exact dropped suffixes
+and buffer reuse immediately after callback return. The close tests pause
+callback admission before its queue lock and observe the actual native wait for
+an empty read. Every hold is released and every user joined, including failure.
+Tests use synthetic bytes and intercept host networking.
+Real engine orchestration and all dependency/network qualification release gates
+remain required.
+
+## Single raw-IP stack owner
+
+`src/owner.cpp` implements the private owner worker, not a public transport API.
+One process slot serializes the private NO_SYS stack across owner lifetimes.
+The worker initializes its monotonic clock and the normal locked sodium runtime,
+then initializes lwIP once. Later lifetimes reuse private stack globals and call
+`sys_restart_timeouts` on the new owner before processing work. All owner-scoped
+timers are removed with their exact callback/context pair before that context is
+destroyed. No owner context survives in the global timeout list. Stack-internal
+cyclic timers have static contexts; later flow modules must close all their PCBs
+on owner before teardown. Clock errors latch a cause and stop processing; no wall
+clock or host timer fallback exists.
+
+The owner installs one default IPv4 netif with a /32 local address, no gateway,
+Ethernet, ARP or broadcast flags. Permitted off-subnet traffic therefore reaches
+that raw point-to-point netif. Output borrows/copies the entire IP pbuf chain,
+prepares policy admission and always calls `OwnerCallbacks::transmit`, including timer and
+ICMP error output. That callback is the tunnel-owned transmit gate; only its
+admitted engine submission may call `queue_transmit` to copy into the bounded
+TUN ring. The move-only policy ticket commits its signature, reply permission
+and transmitted count only after allocation and gate/queue admission succeed.
+Discarded tickets leave the previous admitted signature intact. Closing the gate
+rejects output without entering that ring or enabling a reply. No direct
+owner-to-engine bypass is installed. Actual TCP/UDP/DNS facade definitions remain
+in their later milestones; the private actor-only permission/IP/timer primitives
+are neither raw sockets nor exported C operations.
+
+Commands own their counted payloads and occupy at most the configured packet
+and byte limits, independently of the two packet rings. `post` consumes its
+command even on refusal. A command has a token, earliest ready time and absolute
+deadline; expired/cancelled completion has an empty borrowed span. Monotonic
+admission sequence numbers preserve FIFO among ready jobs across vacant-slot
+reuse, while future jobs are skipped. Cancellation drains all remaining jobs in
+admission order. Sequence exhaustion fails closed instead of wrapping. The fixed
+module handler runs only on the owner, may not wait or call application code,
+and may borrow payload bytes only for that call. Exceptions latch an explicit
+failure, cancel remaining commands and unwind on the worker. Timer trampolines
+catch exceptions before returning through C. Sixteen owner timer slots and 64
+lwIP timeout entries bound timer storage; zero-delay rescheduling and intervals
+above the locked `UINT32_MAX/4` limit are rejected before entering lwIP.
+
+Each loop drains at most sixteen ready commands and sixteen authenticated
+packets, checking lwIP timeouts between turns. Input pbuf allocation/copy/free
+occurs only on owner. The pinned `netif_input_fn` contract transfers the pbuf on
+ERR_OK; a non-OK result leaves the owner responsible for freeing it. After work,
+the owner waits for the earliest queued command readiness/deadline, lwIP
+`sys_timeouts_sleeptime`, or a persistent explicit wake. The absolute clock sample
+precedes that relative-sleep query, so preemption after it cannot extend an
+existing deadline. There is no polling tick.
+
+RX contention is distinct from an empty queue. When try-acquire fails with
+known pending RX, the owner arms a release wake and retries acquisition to close
+the release-before-arm window. Every queue guard releases its mutex before
+checking/notifying that waiter, including TX readers, stats and rejected writes.
+Empty RX never arms a waiter, so unrelated idle lock contention causes neither
+a retry deadline nor a wake loop. This also covers a worker paused indefinitely
+while retaining a queue lock: timers and commands continue on owner, and actual
+release supplies the wake without another packet or caller notification.
+
+The owner tests intercept every first-party stack entry, route/output callback
+and timer callback and require owner thread identity. Custom-pbuf test allocation
+has an exact release callback, exercising real successful stack consumption,
+input errors and allocation failure without cross-thread frees. Tests also cover
+32-bit millisecond wrap with virtual monotonic time, sustained command/input
+producers while a timer expires, both command caps, idle waits, wake-before-wait,
+TX-read/stats contention with pending and empty RX, clock/handler failures,
+single-owner admission and twenty stop/start cycles with timer cancellation.
+Fault cases cover both output-copy allocations, gate refusal and real TUN queue
+pressure before first and subsequent sends, related-ICMP signature preservation,
+valid recovery, ordered ready/cancelled commands, exact timer boundaries and
+preemption after the sleep query. Test observer notifications synchronize with
+their predicate-wait mutex; repeated focused runs retain every execution result.
+All holds have bounded cleanup and joined users. These are native local stack
+checks, not a live tunnel, TCP/UDP flow or independent-peer qualification.

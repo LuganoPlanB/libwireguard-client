@@ -59,10 +59,10 @@ Transport exports and relocatable installation follow later.
 ## Static archive and namespace
 
 The `wireguard-client` STATIC target produces `libwireguard-client.a`, containing
-twelve distinct relocatable ELF members: `vendor.o`, `clock.o`, `runtime.cpp.o`,
+fifteen distinct relocatable ELF members: `vendor.o`, `clock.o`, `runtime.cpp.o`,
 `api.cpp.o`, `api_operation.cpp.o`, `config.cpp.o`, `config_backend.cpp.o`,
-`policy.cpp.o`, `packet_validation.cpp.o`, `udp.cpp.o`, `bind.cpp.o` and
-`bind_bridge.c.o`.
+`policy.cpp.o`, `packet_validation.cpp.o`, `udp.cpp.o`, `bind.cpp.o`,
+`bind_bridge.c.o`, `packets.cpp.o`, `packets_bridge.c.o` and `owner.cpp.o`.
 The API/config objects implement the error-name and validation queries documented in
 `docs/api.md`. GNU `ld -r --whole-archive` absorbs every object in the locked
 sodium archive together with the explicit noisetun/lwIP objects. This retains

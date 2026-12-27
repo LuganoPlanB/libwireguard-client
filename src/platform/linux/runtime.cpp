@@ -100,6 +100,11 @@ Status Mutex::lock() noexcept {
     const int result = ::pthread_mutex_lock(&impl_->mutex);
     return result == 0 ? Status::ok : error(result);
 }
+Status Mutex::try_lock() noexcept {
+    if (!impl_) return Status::closed;
+    const int result = ::pthread_mutex_trylock(&impl_->mutex);
+    return result == 0 ? Status::ok : result == EBUSY ? Status::exhausted : error(result);
+}
 void Mutex::unlock() noexcept { if (impl_) (void)::pthread_mutex_unlock(&impl_->mutex); }
 
 Cancellation::Cancellation() noexcept = default;
