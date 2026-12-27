@@ -3,14 +3,15 @@
 Linux x86_64 is the only client target. Implemented pieces include the C error
 and configuration utilities, owned configuration snapshot, exception guards and
 runtime primitives. Transport facades remain private design contracts. The
-standalone `tests/platform` project compiles all fourteen portable private headers
-in `src/internal`, `src/config.hpp` and `src/packet_validation.hpp` independently as the first and only project
-include under strict C++20. `internal/config.hpp` and `config.hpp` have distinct
+standalone `tests/platform` project compiles all fifteen portable private headers
+in `src/internal`, `src/config.hpp`, `src/packet_validation.hpp` and `src/bind.hpp` independently as the first and only project
+include under strict C++20. The private `bind_bridge.h` also has separate C17
+and C++20 isolation consumers. `internal/config.hpp` and `config.hpp` have distinct
 consumers for their borrowed-view and owned-snapshot interfaces. `runtime.hpp`
 declares the portable runtime, exercised by the isolated in-memory backend and
 real Linux implementation. CMake boundary rules and deliberate-violation tests
 enforce the separation. `src/platform/linux` implements clock, thread, mutex,
-event and cancellation primitives; native UDP follows in outer-udp. No additional
+event, cancellation and connected UDP primitives. No additional
 operating system is implemented here.
 
 ## Source dependencies
@@ -219,8 +220,8 @@ entry callback is an internal worker function, not a transport extension point.
 Clock, thread, mutex, event, cancellation and connected UDP owners are opaque,
 move-only RAII objects. `Lock` is a move-only scoped mutex guard. Native errors
 are translated to `Status`; native resource values and error numbers stay in
-the backend. UDP is still a declaration; the other primitives have a Linux
-implementation exercised through the same non-UDP shared cases.
+the backend. Linux UDP and the in-memory backend exercise the shared UDP
+argument/ownership case; native loopback and fault cases cover socket behavior.
 
 | Primitive | Contract |
 | --- | --- |
@@ -231,7 +232,7 @@ implementation exercised through the same non-UDP shared cases.
 | Event | One waiter per event; one coalescing pending bit with auto-reset on successful wait. Signal-before-wait persists. Repeat signals need not count separately. Cancellation wins over pending signal, which wins over expired deadline. Spurious wakeups are hidden. Signal and cancellation predicate updates synchronize with wait registration so no wake can be lost. |
 | Cancellation | Sticky, idempotent request; wakes every associated event/UDP wait. May be requested before or during a wait. No reset; replace the owner only after all users join. Cancellation object outlives every wait using it. |
 | UDP | Open binds one numeric immutable peer; a second open cannot rebind it. Validate nonzero port, known family, nonzero address and zero IPv4 tail. One receiver and one sender may run concurrently; multiple senders serialize above this boundary. Send has no destination parameter, never retains a borrowed span and accepts a complete datagram or returns an error. Empty or over-65507-byte datagrams are invalid. No partial success or host fallback. Backpressure returns exhausted; send does not block indefinitely. |
-| UDP receive | Cancellation has priority over readiness, then complete datagram readiness over expiry. Off-peer datagrams are ignored. Empty or over-limit incoming datagrams are discarded with invalid_argument. Empty destination buffer is invalid. A short buffer consumes/discards the entire datagram, leaves output bytes unchanged, returns buffer_too_small and reports required length. Success reports complete length; every other error reports zero. Close is idempotent, after callers cancel and join all receiver/sender operations. No span is retained. |
+| UDP receive | Cancellation has priority over readiness, then complete datagram readiness over expiry. Off-peer datagrams are ignored. Empty, over-limit or native-truncated incoming datagrams are consumed/discarded with invalid_datagram. Invalid call arguments and native EINVAL return invalid_argument, which is a failed call rather than a consumed-frame result. Empty destination buffer is invalid. A short buffer consumes/discards the entire datagram, leaves output bytes unchanged, returns buffer_too_small and reports required length. Success reports complete length; every other error reports zero. Close is idempotent, after callers cancel and join all receiver/sender operations. No span is retained. |
 
 Default/moved-from owners are empty and harmless to destroy; operations requiring
 an initialized owner return closed. Duplicate initialize/open returns
@@ -242,7 +243,7 @@ move an owner while another thread uses it or while a worker captures its addres
 The immutable-peer guarantee covers an open lifetime; explicit close followed by
 a new open is a new resource, controlled by tunnel lifecycle.
 
-Error translation: invalid lengths/arguments become invalid_argument, allocation
+Error translation: invalid call lengths/arguments become invalid_argument, allocation
 or transient queue/socket pressure becomes exhausted, explicit cancellation
 becomes cancelled, deadline expiry becomes timed_out, denied permissions become
 denied, and other native failures become system_error. A short native datagram
@@ -385,11 +386,12 @@ ctest --test-dir /absolute/scratch/platform-debug --output-on-failure \
 ```
 
 Repeat with Release and a separate build directory, and with Clang where
-available. Fourteen independent include consumers, one value/ownership test,
+available. Fifteen independent C++ header consumers, two C/C++ bridge-header
+consumers, one value/ownership test,
 six shared and twelve fake runtime cases, a positive network guard check and a fake
 archive import check remain registered. Three actual source/command/object
 boundary checks plus five API/config/policy/packet-validation common-object import checks and 27 fixture
-cases bring the portability suite to 70 tests. They establish
+cases bring the portability suite to 73 tests. They establish
 interface isolation, in-memory runtime behavior and build boundary enforcement;
 they do not execute the declared tunnel, stack, packet, engine or a native UDP
 implementation. Run this accumulated portability suite after each later change.
@@ -480,13 +482,14 @@ a handler. These native tests establish primitive lifetime isolation, not a
 library UDP transport or an egress guarantee. The native imports probe remains
 separate from application socket/signal calls in the shutdown harness.
 
-All 16 native checks run alongside the 70 accumulated portability checks,
-including both pure policy objects' import checks, for 86 standalone tests in total.
+All 16 native checks run alongside the 73 accumulated portability checks,
+including both pure policy objects' import checks, for 89 standalone tests in total.
 The standalone project also configures/builds with `BUILD_TESTING=OFF`:
 source registration remains complete while fake backends, native runtime test
 harnesses and their wrappers are absent from its compile graph and output
-artifacts. The fourteen isolated header consumers, value consumer, common probe
-and five common API/config/policy/packet-validation objects remain compiled: 21 units in this OFF lane.
+artifacts. The fifteen C++ header consumers, two bridge-header consumers, value
+consumer, common probe and five common API/config/policy/packet-validation
+objects remain compiled: 24 units in this OFF lane.
 
 ## Private lwIP clock adapter
 
@@ -581,3 +584,106 @@ against exact-sized buffers, including the Clang ASan/UBSan lane. These are loca
 synthetic checks, not a tunnel, peer, flow-delivery or leak guarantee. Actual
 owner/engine wiring, protocol enablement and all dependency release gates remain
 required by later milestones.
+
+## Connected Linux outer UDP and engine bind
+
+`src/platform/linux/udp.cpp` owns one nonblocking, close-on-exec datagram socket
+in the provisioned family, bound to an ephemeral port and connected to its
+numeric peer. IPv6 uses IPV6_V6ONLY; an IPv4 peer needs no IPv6 socket. No
+resolver, host TCP, socket mark or privileged tuning is used. Local port queries
+return a portable integer; descriptors and system-call address construction stay
+in the Linux backend. Receive uses recvmsg with MSG_TRUNC and fixed bounded
+staging, publishing only a complete datagram. Short caller buffers consume the
+packet, preserve caller bytes and return its required length. Empty, oversized
+and native-truncated frames are discarded. Cancellation wins over readiness,
+which wins over deadline expiry; interrupted poll recomputes the original
+absolute deadline. Transient send pressure returns exhausted, permanent errors
+return an explicit status, and a lost descriptor returns closed.
+
+`src/bind.*` is a private engine adapter, never a public app transport. Preopen
+checks socket/cancellation/mutex acquisition before device startup. Its C17
+`bind_bridge.c` includes the locked vendor headers, owns an opaque wg_bind_ops_t
+table and converts vendor endpoint fields to counted portable values; it makes
+no network call. The C++ callback compares the destination's address, family
+and port to the configured immutable peer before entering the connected socket.
+Receive publishes the pinned endpoint with every vendor field and padding
+initialized to zero. Receive batch size is one. The pinned engine's ordered TX
+drain independently submits up to 128 datagrams. The send callback validates
+the tuple and every element of that bounded request before any socket attempt,
+then holds one send lock across the ordered batch and checks cancellation before
+each datagram. Invalid later elements therefore emit nothing. A native failure
+or cancellation can occur after earlier datagrams have left: the batch is not
+atomic. Processing stops at that point and returns failure without retrying any
+part of the batch. Transient pressure is ordinary UDP loss, preserves an OK bind
+status and allows later independent requests. Permanent errors latch the cause
+and cancel later requests. GSO stats are zero and nonzero marks are rejected.
+A permanent callback failure latches status and requests sticky
+cancellation. Later engine orchestration must observe that status and stop.
+
+Receive retries only the explicit consumed-frame results `invalid_datagram` and
+`buffer_too_small`. Native errors, including EINVAL from recvmsg, poll or the
+deadline clock, terminate the callback, latch the cause and cancel later work.
+They cannot masquerade as malformed input and cause an unbounded retry loop.
+The private status enum appends the consumed-frame result without changing
+existing ordinals or the public C ABI. Linux and in-memory backends implement
+the same distinction. Callback tests inject EINVAL at all three native sites,
+require exactly one attempt with no publication and sticky failure/cancellation,
+and separately verify empty, truncated and short frames followed by valid data.
+
+Cancel only signals the Linux wake descriptor. Engine shutdown joins all send
+and receive users before its close callback releases the socket; only after
+device close may the owner destroy the Bind and its callback table. Concurrent
+close/destruction with an operation is forbidden. Cancelled instances cannot be
+reopened by a later engine open callback: restarting requires a new owned Bind.
+This avoids reusing a descriptor or callback context while a worker still holds
+it. Tests repeat cancel/join/close and check descriptor counts; they never race
+descriptor destruction with receive.
+
+The `outer-udp` CTest label runs each loopback family independently, shared UDP
+arguments, partial socket startup/retry, nonblocking pressure, short sends,
+lost descriptors, interrupted deadlines, cancellation and 100 close cycles.
+The native vendor-table driver exercises open/send/receive/cancel/close for both
+families, including cancellation of an observed blocked recv. Tests also
+verify ordered distinct TX datagrams through the real C table, counts
+1/3/128, invalid counts and later elements with zero OS attempts, and partial
+batch pressure, permanent failure and cancellation with no suffix or retry.
+Linker wrappers inject faults and observe entry to poll only in test executables. These are
+local synthetic transport/callback checks; no WireGuard handshake, remote peer,
+inner traffic or independent egress observation is claimed. All dependency
+release blocks and later engine/integration gates remain required.
+
+Endpoint enforcement has a separate `outer-udp` lane for each family. Two actual
+loopback endpoints observe arrivals while the real vendor table receives changed
+address, port, family, zero-port and unknown-family destinations. Each case
+records seven callback requests, five rejections, two socket sends and two
+arrivals at the pinned endpoint, with zero arrivals at the other endpoint.
+Ten off-peer replies to the client's actual ephemeral tuple leave an observed
+receiver blocked; the pinned reply then completes it with the original tuple.
+These checks use synthetic bytes and retain counters only.
+
+Because a connected Linux socket already filters other peers, separate test-only
+recvmsg wrappers mutate source metadata after an actual valid receipt. Address
+(with the correct port), port, family and a short returned address length each
+have independent cases for both families; IPv6 also tests a nonzero scope.
+Each corrupted receipt must be discarded without changing caller bytes or count,
+then the original valid source must still succeed. Four IPv4 and five IPv6
+mutations therefore exercise the backend's own comparisons independently of
+kernel filtering. No source mutation hook is compiled into production objects.
+
+Test-only linker instrumentation counts attempts before libc and verifies one
+family-specific UDP socket and one connect to the immutable tuple. Separate
+positive controls prove that forbidden TCP and resolver operations are caught
+without forwarding them. The real production callback paths then require zero
+alternate-transport or resolver attempts. An import audit checks the backend's
+actual connected-UDP services, rejects alternate socket/resolver/direct-syscall
+imports, and applies the portable import check to both C++ and C bind glue.
+These are API/link controls, not arbitrary-code confinement or a syscall trace.
+
+Actual socket shutdown separately tests failure from send and receive. The
+descriptor remains owned until normal close, so the test cannot reuse its number
+under a live receiver. The callback reports an error, latches failure and cancels;
+later open/send requests make no new socket, connect, send or resolver attempt.
+No post-failure payload reaches the peer. Shutdown completes within one
+second and descriptor counts return to baseline. The owner still must cancel
+and join users before releasing resources; no transport recovery or host fallback
+is introduced.

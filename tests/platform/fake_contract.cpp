@@ -174,10 +174,10 @@ bool run_fake_case(std::string_view name) {
         std::vector<std::byte> oversized(maximum_datagram + 1);
         std::size_t count = 99;
         inject(udp, peer(), {});
-        expect(udp.receive(output, count, {}, cancel), Status::invalid_argument, "empty input datagram");
+        expect(udp.receive(output, count, {}, cancel), Status::invalid_datagram, "empty input datagram");
         require(count == 0, "empty error count");
         inject(udp, peer(), oversized);
-        expect(udp.receive(output, count, {}, cancel), Status::invalid_argument, "oversize input datagram");
+        expect(udp.receive(output, count, {}, cancel), Status::invalid_datagram, "oversize input datagram");
         require(count == 0, "oversize error count");
     } else if (name == "socket-lifetimes") {
         Udp first, second;

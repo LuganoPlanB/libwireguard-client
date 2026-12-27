@@ -233,6 +233,10 @@ Status Udp::open(Endpoint peer) noexcept {
     catch (const std::bad_alloc&) { return Status::exhausted; }
     catch (...) { return Status::system_error; }
 }
+Status Udp::local_port(std::uint16_t& out) const noexcept {
+    out = impl_ ? 49152 : 0; // Scripted port; no host resource.
+    return impl_ ? Status::ok : Status::closed;
+}
 Status Udp::send(std::span<const std::byte> bytes) noexcept {
     if (!impl_) return Status::closed;
     if (bytes.empty() || bytes.size() > maximum_datagram) return Status::invalid_argument;
@@ -258,7 +262,7 @@ Status Udp::receive(std::span<std::byte> buffer, std::size_t& count,
                 impl_->script.incoming.pop_front();
                 if (!same_peer(datagram.peer, impl_->peer)) continue;
                 if (datagram.bytes.empty() || datagram.bytes.size() > maximum_datagram)
-                    return Status::invalid_argument;
+                    return Status::invalid_datagram;
                 count = datagram.bytes.size();
                 if (count > buffer.size()) return Status::buffer_too_small;
                 std::copy(datagram.bytes.begin(), datagram.bytes.end(), buffer.begin());

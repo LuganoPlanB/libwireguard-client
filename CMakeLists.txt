@@ -34,7 +34,8 @@ wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/api_boundary
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/config.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/config_backend.hpp")
 
-wgc_platform_objects(wgc_linux "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/runtime.cpp")
+wgc_platform_objects(wgc_linux "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/runtime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/udp.cpp")
 target_include_directories(wgc_linux PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(wgc_linux PRIVATE Threads::Threads)
 wgc_vendor_adapter_objects(wgc_lwip_clock "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/lwip_clock.cpp")
@@ -53,6 +54,18 @@ target_include_directories(wgc_config_backend PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/internal/config_backend.cpp"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
 target_link_libraries(wireguard-client PRIVATE wgc_api wgc_api_operation wgc_config wgc_config_backend wgc_policy wgc_packet_validation)
+wgc_vendor_adapter_objects(wgc_bind "${CMAKE_CURRENT_SOURCE_DIR}/src/bind.cpp")
+target_include_directories(wgc_bind PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+wgc_vendor_bridge_objects(wgc_bind_bridge "${CMAKE_CURRENT_SOURCE_DIR}/src/bind_bridge.c")
+target_include_directories(wgc_bind_bridge PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${nt}/include")
+target_compile_definitions(wgc_bind_bridge PRIVATE _POSIX_C_SOURCE=200809L)
+target_compile_options(wgc_bind_bridge PRIVATE -Wall -Wextra -Werror -pedantic-errors)
+wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/bind.hpp")
+wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/bind_bridge.h")
+target_link_libraries(wireguard-client PRIVATE wgc_bind wgc_bind_bridge)
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/udp.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/vendor_driver.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/vendor_driver.h")
 # The source inventory remains complete in production-only configurations.
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/header.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/header.cpp"
@@ -75,8 +88,10 @@ if(BUILD_TESTING)
   add_subdirectory(tests/link)
   add_subdirectory(tests/api)
   add_subdirectory(tests/policy)
+  add_subdirectory(tests/bind)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api" "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")
