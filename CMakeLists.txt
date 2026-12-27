@@ -116,6 +116,7 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp/dials.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp/flow.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp/echo_peer.c" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp/echo_peer.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/examples/numeric_echo.c")
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/examples/echo/main.cpp")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/packets.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/runtime.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/vendor_driver.c"
@@ -149,6 +150,7 @@ if(BUILD_TESTING)
   add_subdirectory(tests/owner)
   add_subdirectory(tests/integration)
   add_subdirectory(tests/tcp)
+  add_subdirectory(tests/interop)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
