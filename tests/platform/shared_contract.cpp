@@ -92,6 +92,9 @@ bool run_shared_case(std::string_view name) {
         Cancellation cancel;
         std::array<std::byte, 2> bytes{};
         std::size_t count = 99;
+        std::uint16_t port = 99;
+        expect(udp.local_port(port), Status::closed, "empty UDP port");
+        require(port == 0, "empty UDP port reset");
         expect(udp.send(bytes), Status::closed, "empty UDP send");
         expect(udp.receive(bytes, count, {}, cancel), Status::closed, "empty UDP receive");
         require(count == 0, "failed receive count");
@@ -100,6 +103,8 @@ bool run_shared_case(std::string_view name) {
         invalid = peer(); invalid.address.octets[9] = std::byte{1};
         expect(udp.open(invalid), Status::invalid_argument, "IPv4 tail");
         expect(udp.open(peer()), Status::ok, "UDP open");
+        expect(udp.local_port(port), Status::ok, "UDP ephemeral port");
+        require(port != 0, "opened UDP has local port");
         expect(udp.open(peer()), Status::invalid_argument, "no rebind");
         expect(udp.send({}), Status::invalid_argument, "empty datagram");
         std::vector<std::byte> oversized(maximum_datagram + 1);

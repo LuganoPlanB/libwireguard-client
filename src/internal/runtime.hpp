@@ -130,10 +130,13 @@ public:
     Udp& operator=(const Udp&) = delete;
     // Immutable numeric peer; no generic connect, host DNS or send destination.
     [[nodiscard]] Status open(Endpoint peer) noexcept;
+    [[nodiscard]] Status local_port(std::uint16_t& out) const noexcept;
     [[nodiscard]] Status send(std::span<const std::byte>) noexcept;
     // One receiver, concurrent send allowed. Never retains either span.
     // Success: count is full datagram length. Short buffer: consumes/drops whole
     // datagram, buffer unchanged, count is required length. Other errors: count 0.
+    // invalid_datagram means a malformed frame was consumed. A failed native
+    // call (including invalid_argument) never reports this discard status.
     [[nodiscard]] Status receive(std::span<std::byte>, std::size_t& count,
                                  Deadline, const Cancellation&) noexcept;
     // Caller requests cancellation and joins receiver/senders before close.

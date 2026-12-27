@@ -26,6 +26,10 @@ wgc_common_objects(wgc_packet_validation "${WGC_ROOT}/src/packet_validation.cpp"
 target_include_directories(wgc_packet_validation PRIVATE "${WGC_ROOT}/src")
 wgc_register_files(COMMON "${WGC_ROOT}/src/packet_validation.hpp")
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/config_backend.cpp")
+wgc_register_files(ADAPTER "${WGC_ROOT}/src/bind.cpp" "${WGC_ROOT}/src/bind_bridge.c"
+  "${WGC_ROOT}/src/bind_bridge.h")
+wgc_register_files(COMMON "${WGC_ROOT}/src/bind.hpp")
+wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/udp.cpp")
 wgc_register_files(COMMON "${WGC_ROOT}/include/wireguard_client.h")
 set(WGC_TEST_FILES values.cpp fake_runtime.cpp fake_contract.cpp shared_contract.cpp
   network_guard.cpp network_guard_test.cpp fake_control.hpp contract_cases.hpp network_guard.hpp
@@ -52,6 +56,27 @@ endforeach()
 
 # The snapshot header lives outside internal/; keep its consumer distinct from
 # the borrowed internal/config.hpp view checked above.
+set(bind_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_bind.cpp")
+file(WRITE "${bind_source}" "#include \"bind.hpp\"\nint main() { return 0; }\n")
+add_executable(interface_bind "${bind_source}")
+target_include_directories(interface_bind PRIVATE "${WGC_ROOT}/src")
+wgc_configure_cpp_target(interface_bind TEST)
+add_test(NAME portability-interface-bind COMMAND interface_bind)
+set_tests_properties(portability-interface-bind PROPERTIES LABELS portability TIMEOUT 5)
+foreach(language IN ITEMS c cpp)
+  set(bridge_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_bind_bridge.${language}")
+  file(WRITE "${bridge_source}" "#include \"bind_bridge.h\"\nint main(void) { return 0; }\n")
+  add_executable(interface_bind_bridge_${language} "${bridge_source}")
+  target_include_directories(interface_bind_bridge_${language} PRIVATE "${WGC_ROOT}/src")
+  set_target_properties(interface_bind_bridge_${language} PROPERTIES C_STANDARD 17
+    C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
+  target_compile_options(interface_bind_bridge_${language} PRIVATE
+    $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Werror;-pedantic-errors>)
+  wgc_configure_cpp_target(interface_bind_bridge_${language} TEST)
+  add_test(NAME portability-interface-bind-bridge-${language} COMMAND interface_bind_bridge_${language})
+  set_tests_properties(portability-interface-bind-bridge-${language} PROPERTIES LABELS portability TIMEOUT 5)
+endforeach()
+
 set(snapshot_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_config_snapshot.cpp")
 file(WRITE "${snapshot_source}" "#include \"config.hpp\"\nint main() { return 0; }\n")
 add_executable(interface_config_snapshot "${snapshot_source}")
