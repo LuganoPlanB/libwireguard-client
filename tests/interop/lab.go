@@ -336,7 +336,7 @@ func serveDNS(n *netstack.Net) (net.PacketConn, error) {
 				continue
 			}
 			response := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, Authoritative: true}, Questions: q.Questions}
-			if q.Questions[0].Name.String() == "lab.example." && q.Questions[0].Type == dnsmessage.TypeA && q.Questions[0].Class == dnsmessage.ClassINET {
+			if (q.Questions[0].Name.String() == "lab.example." || q.Questions[0].Name.String() == "wrong.example.") && q.Questions[0].Type == dnsmessage.TypeA && q.Questions[0].Class == dnsmessage.ClassINET {
 				response.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 0}, Body: &dnsmessage.AResource{A: [4]byte{198, 18, 0, 9}}}}
 			} else {
 				response.RCode = dnsmessage.RCodeNameError
@@ -391,7 +391,7 @@ func probeEndpoint(endpoint, allowed string) (netip.AddrPort, error) {
 	return ep, nil
 }
 
-func server(input, ready, advertise string, listenPort uint) error {
+func server(input, ready, advertise string, listenPort uint, tlsDirectory string) error {
 	requestedPort, err := serverPort(advertise, listenPort)
 	if err != nil {
 		return err
@@ -430,6 +430,13 @@ func server(input, ready, advertise string, listenPort uint) error {
 		return err
 	}
 	defer rl.Close()
+	if tlsDirectory != "" {
+		tlsServer, err := serveExampleTLS(routed, tlsDirectory)
+		if err != nil {
+			return err
+		}
+		defer tlsServer.Close()
+	}
 	for _, service := range []struct {
 		net     *netstack.Net
 		address string
@@ -593,9 +600,10 @@ func main() {
 	advertise := flag.String("advertise-endpoint", "", "server-only explicit numeric advertised endpoint, including non-loopback")
 	listenPort := flag.Uint("listen-port", 0, "server UDP port; zero chooses advertised port or an ephemeral port")
 	allowed := flag.String("allow-endpoint", "", "probe-only exact endpoint permission; required for non-loopback")
+	tlsDirectory := flag.String("tls-directory", "", "server-only protected local TLS public-fixture directory")
 	flag.Parse()
 	var err error
-	if (*mode != "server" && (*advertise != "" || *listenPort != 0)) || (*mode != "probe" && *allowed != "") {
+	if (*mode != "server" && (*advertise != "" || *listenPort != 0 || *tlsDirectory != "")) || (*mode != "probe" && *allowed != "") {
 		fmt.Fprintln(os.Stderr, "FAIL: endpoint options do not match mode")
 		os.Exit(1)
 	}
@@ -603,7 +611,7 @@ func main() {
 	case "generate":
 		err = generate(*dir)
 	case "server":
-		err = server(*input, *ready, *advertise, *listenPort)
+		err = server(*input, *ready, *advertise, *listenPort, *tlsDirectory)
 	case "probe":
 		err = probe(*input, *ready, *allowed)
 	default:
