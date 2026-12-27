@@ -3,6 +3,7 @@
 #include "internal/runtime.hpp"
 #include "packet_validation.hpp"
 #include "vendor_prefix.h"
+#include "internal/lwip_address.hpp"
 extern "C" {
 #include "lwip/udp.h"
 }
@@ -127,9 +128,9 @@ struct Datagram::Impl {
             add(self.stale); pbuf_free(packet); return;
         }
         bool delivered = false;
-        if (source && IP_IS_V4(source) &&
+        const auto expected_source = stack_address(self.destination.address);
+        if (source && ip_addr_cmp(source, &expected_source) &&
             port == self.destination.port &&
-            std::memcmp(&ip_2_ip4(source)->addr, self.destination.address.octets.data(), 4) == 0 &&
             packet->tot_len <= self.limit) {
             auto& message = self.received[self.read_tail];
             if (message.ready.load() == 0 && self.budgets->receive.reserve(packet->tot_len)) {
@@ -199,7 +200,6 @@ Status Datagrams::open(Endpoint destination, std::shared_ptr<Datagram>& out, con
         if (interrupted.load() != Status::ok) return interrupted.load();
         if (impl_->stopped) return Status::closed;
         if (!destination.port) return Status::invalid_argument;
-        if (destination.address.family != AddressFamily::ipv4) return Status::unsupported;
         if (check_destination(destination.address, impl_->config) != Status::ok) return Status::denied;
         for (auto& held : impl_->slots)
             if (held && held.use_count() == 1 && held->impl_->retired.load()) held.reset();
@@ -324,16 +324,15 @@ Deadline Datagrams::drive(Deadline now) noexcept {
         }
         if (!self.started) {
             if (impl_->next_port > 65535) { self.fail(Status::exhausted); next = now; continue; }
-            self.started = true; self.pcb = udp_new_ip_type(IPADDR_TYPE_V4);
+            const auto* assigned = local_address(impl_->config, self.destination.address.family);
+            if (!assigned) { self.fail(Status::denied); next = now; continue; }
+            const auto local = stack_address(*assigned), remote = stack_address(self.destination.address);
+            self.started = true; self.pcb = udp_new_ip_type(IP_GET_TYPE(&local));
             if (!self.pcb) { self.fail(Status::exhausted); next = now; continue; }
-            ip_addr_t local{}, remote{};
-            IP_SET_TYPE_VAL(local, IPADDR_TYPE_V4); IP_SET_TYPE_VAL(remote, IPADDR_TYPE_V4);
-            std::memcpy(&ip_2_ip4(&local)->addr, impl_->config.local_addresses[0].octets.data(), 4);
-            std::memcpy(&ip_2_ip4(&remote)->addr, self.destination.address.octets.data(), 4);
             auto error = udp_bind(self.pcb, &local, static_cast<u16_t>(impl_->next_port++));
             if (error == ERR_OK) self.local_port.store(self.pcb->local_port);
             if (error == ERR_OK) error = impl_->policy->permit_flow(InnerProtocol::udp,
-                {impl_->config.local_addresses[0], self.pcb->local_port}, self.destination, self.permission) == Status::ok ? ERR_OK : ERR_RTE;
+                {*assigned, self.pcb->local_port}, self.destination, self.permission) == Status::ok ? ERR_OK : ERR_RTE;
             if (error == ERR_OK) error = udp_connect(self.pcb, &remote, self.destination.port);
             if (error != ERR_OK) { self.fail(failure(error)); next = now; continue; }
             udp_recv(self.pcb, Datagram::Impl::receive, &self);

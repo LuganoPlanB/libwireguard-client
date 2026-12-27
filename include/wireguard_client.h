@@ -67,7 +67,8 @@ typedef struct wgc_config {
     uint32_t allowed_prefix_count;
     wgc_endpoint peer;
     const wgc_endpoint *resolver; /* NULL disables DNS. Inner numeric address. */
-    uint32_t mtu;
+    uint32_t mtu; /* Inner IP bytes: 576..1420, at least 1280 with IPv6.
+                   * Provision for outer headers/padding; no automatic path sizing. */
     uint32_t keepalive_seconds;
 } wgc_config;
 
@@ -107,7 +108,7 @@ void wgc_release(wgc_tunnel *tunnel);
 wgc_error wgc_cancel(wgc_tunnel *tunnel);
 wgc_error wgc_status(wgc_tunnel *tunnel, wgc_tunnel_status *out);
 
-/* Numeric IPv4 TCP through the tunnel only. One read and one write may
+/* Numeric IPv4/IPv6 TCP through the tunnel only. One read and one write may
  * overlap. Positive partial counts transfer ownership of exactly that prefix.
  * Timeouts are relative monotonic nanoseconds; zero never waits. Cancel is
  * sticky. Release requires quiescent callers and aborts the connection. */
@@ -120,7 +121,7 @@ wgc_error wgc_shutdown_write(wgc_stream *, uint64_t timeout_ns);
 wgc_error wgc_stream_cancel(wgc_stream *);
 void wgc_stream_release(wgc_stream *);
 
-/* Connected IPv4 UDP inside the tunnel. Atomic sends copy one whole message,
+/* Connected IPv4/IPv6 UDP inside the tunnel. Atomic sends copy one whole message,
  * including size zero. Receives consume one message; TOO_LARGE drops it and
  * reports its required size with a cleared source and untouched buffer.
  * NULL buffer with zero size/capacity is valid. Cancellation is sticky.

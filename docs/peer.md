@@ -19,12 +19,12 @@ qualification caveat are described below.
 
 For the controlled echo fixture, register an ephemeral client public key with
 an independently implemented WireGuard peer, assign an exclusive IPv4 /32
-(and a /128 when IPv6 is implemented), and provide the client with the server
+and/or IPv6 /128, and provide the client with the server
 public key and a numeric UDP endpoint. Bootstrap must not use host DNS. No
 server setup belongs in the library. Obtain infrastructure authorization before
 changing any remote interface, firewall, forwarding setting, route or NAT rule.
 
-The server's peer AllowedIPs must contain the assigned client source /32, so
+The server's peer AllowedIPs must contain each assigned client source /32 or /128, so
 authenticated client packets have both a valid key and a permitted source.
 The client's AllowedIPs must cover every inner service and resolver address;
 the endpoint itself is an outer numeric address, not an inner service. Explicit
@@ -133,7 +133,8 @@ forwarding, credential removal and unchanged SHA-256 fingerprints of
 `/proc/net/route`, `/proc/net/ipv6_route` and `/etc/resolv.conf`. The JSON report
 contains executed/failed/skipped counts and elapsed time. These file snapshots
 detect observed changes; they are not an independent syscall/egress observer.
-The lab currently exercises IPv4 and A records only.
+This reference-probe lane exercises IPv4 and A records. The separate `tests/ip`
+lane exercises numeric IPv4/IPv6 TCP and UDP with both outer families.
 
 For separate manual endpoints, create a fresh mode-0700 directory outside the
 source tree, run `interop-lab -mode generate -directory DIRECTORY`, then run
@@ -213,8 +214,9 @@ allowed_prefix=PERMITTED_IPV4/CIDR
 ```
 
 Use a 64-digit nonzero hexadecimal key for `preshared_key` when provisioned, or
-`-` to omit it. Hostnames and IPv6 inner destinations are not accepted in this
-phase. Prefix and destination admission still comes from the library; this
+`-` to omit it. This example file parser accepts only numeric IPv4 inner
+destinations; the library itself supports numeric IPv4/IPv6 TCP and UDP.
+Hostnames are not accepted. Prefix and destination admission still comes from the library; this
 file parser cannot authorize host fallback. `--timeout-ms` accepts 1–30000 and
 uses one monotonic budget across dial/write/read. Partial writes and reads are
 handled until the payload is echoed and compared byte-for-byte. The result
@@ -424,6 +426,25 @@ duplicates, reordering, bursts and delayed replies. Pressure/teardown tests
 keep a TCP echo progressing, observe blocked cancellation, reuse PCB addresses
 and reopen with fresh keys and a different outer peer while reusing an inner
 port. See `api.md` for the unavoidable freshness limit if an application instead
-reuses the same peer identity and exact tuple. IPv6, leakage,
+reuses the same peer identity and exact tuple. Leakage,
 other operating systems and future mobile qualification still require the
 native checks documented in `porting.md`.
+
+The independent local peer also provides static `fd77::1` TCP/UDP echo with
+client `fd77::2/128`. The `tests/ip` lane uses numeric loopback endpoints on
+both outer families and checks the four inner/outer combinations plus IPv6-only
+client configurations. It sends no DNS queries and changes no host interface,
+route or resolver. The same pinned independent implementation supplies exact
+payload receipt digests and wrong-sender injection evidence. Its IPv6 service
+is directly attached to the in-memory stack; the routed IPv4 fixture retains
+its separate routing checks. Security release gates remain unchanged.
+
+The `tests/ip/mtu_path.py` lane puts a transparent loopback UDP size limiter
+between that real peer and the client. It counts encrypted frames, models
+outer IP/UDP header sizes, and silently drops frames above a provisioned
+budget. It does not change host routes, MTUs or firewall rules and never opens
+an ICMP socket. Fitting-path cases verify a 64 KiB TCP receipt digest and
+empty/boundary UDP receipts. Five blackhole cases deliberately withhold ICMP
+and require bounded API timeouts and close settlement. See `api.md` for the
+padding-aware provisioning rule; these controlled paths do not discover or
+qualify a remote deployment's PMTU.

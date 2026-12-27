@@ -95,8 +95,10 @@ C/C++ probes before the dependency set is considered integration-ready.
 lwIP uses an explicit project-owned `lwipopts.h`, `NO_SYS=1`, raw TCP/UDP and
 raw IP netif, with sockets/netconn disabled. Keep SNMP, MQTT, SMTP, mDNS,
 DHCP, ARP/Ethernet, PPP and 6LoWPAN absent from the source list and settings.
-DNS and IPv6 remain disabled until their designated milestones. This does not
-by itself mitigate the TCP finding below. Static third-party closure still
+DNS remains disabled until its designated milestone. Static IPv6 input/output
+is enabled for numeric TCP/UDP, while autoconfiguration, discovery, forwarding
+and fragmentation remain disabled. This does not by itself mitigate the TCP
+finding below. Static third-party closure still
 allows documented libc and C++ runtime linkage; ELF import checks are required.
 
 ## Vulnerability review and release blocks

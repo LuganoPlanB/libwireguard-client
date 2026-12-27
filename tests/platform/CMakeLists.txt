@@ -53,6 +53,7 @@ wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/runtime.cpp"
 set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime lwip_clock api_handles
   api_boundary api_operation config_backend)
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/lwip_clock.cpp")
+wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/lwip_address.hpp")
 foreach(interface IN LISTS WGC_PRIVATE_INTERFACES)
   set(source "${CMAKE_CURRENT_BINARY_DIR}/isolate_${interface}.cpp")
   file(WRITE "${source}" "#include \"internal/${interface}.hpp\"\nint main() { return 0; }\n")

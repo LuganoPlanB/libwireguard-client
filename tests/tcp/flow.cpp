@@ -796,8 +796,8 @@ extern "C" u8_t __wrap_wgc_private_pbuf_free(pbuf* packet) {
     if (packet == refused_packet.load()) ++freed;
     return __real_wgc_private_pbuf_free(packet);
 }
-extern "C" err_t __real_wgc_private_ip4_input(pbuf*, netif*);
-extern "C" err_t __wrap_wgc_private_ip4_input(pbuf* packet, netif* interface) {
+extern "C" err_t __real_wgc_private_ip_input(pbuf*, netif*);
+extern "C" err_t __wrap_wgc_private_ip_input(pbuf* packet, netif* interface) {
     const unsigned ip = (pbuf_get_at(packet, 0) & 15U) * 4;
     const unsigned tcp = (pbuf_get_at(packet, static_cast<u16_t>(ip + 12)) >> 4) * 4;
     const bool fin = pbuf_get_at(packet, 9) == 6 && (pbuf_get_at(packet, static_cast<u16_t>(ip + 13)) & 1);
@@ -805,7 +805,7 @@ extern "C" err_t __wrap_wgc_private_ip4_input(pbuf* packet, netif* interface) {
         std::unique_lock lock(observation); input_waiting = true; changed.notify_all();
         (void)changed.wait_for(lock, 5s, [] { return release_input; });
     }
-    const auto result = __real_wgc_private_ip4_input(packet, interface);
+    const auto result = __real_wgc_private_ip_input(packet, interface);
     if (heap_block_count) { release_heap(); ++heap_input_progress; notify(); }
     if (tcp_tw_pcbs) {
         ++time_wait;

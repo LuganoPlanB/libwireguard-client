@@ -29,7 +29,7 @@ endforeach()
 foreach(entry IN ITEMS lwip_init sys_restart_timeouts sys_check_timeouts sys_timeouts_sleeptime
     sys_timeout sys_untimeout netif_add netif_set_default netif_set_up netif_set_down
     netif_set_link_up netif_set_link_down netif_remove ip4_route ip4_output_if
-    pbuf_alloc pbuf_take pbuf_copy_partial pbuf_free ip4_input)
+    pbuf_alloc pbuf_take pbuf_copy_partial pbuf_free ip_input)
   target_link_options(owner_runtime PRIVATE "LINKER:--wrap=wgc_private_${entry}")
 endforeach()
 foreach(case IN ITEMS idle routing timers producers contention restart failure bounds fairness clock-failure admission ordering timer-bounds)

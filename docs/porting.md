@@ -781,8 +781,9 @@ cyclic timers have static contexts; later flow modules must close all their PCBs
 on owner before teardown. Clock errors latch a cause and stop processing; no wall
 clock or host timer fallback exists.
 
-The owner installs one default IPv4 netif with a /32 local address, no gateway,
-Ethernet, ARP or broadcast flags. Permitted off-subnet traffic therefore reaches
+The owner installs one default raw IP netif with the configured IPv4 /32 and/or
+static preferred IPv6 address, no gateway, Ethernet, ARP or broadcast flags.
+Permitted off-subnet traffic therefore reaches
 that raw point-to-point netif. Output borrows/copies the entire IP pbuf chain,
 prepares policy admission and always calls `OwnerCallbacks::transmit`, including timer and
 ICMP error output. That callback is the tunnel-owned transmit gate; only its
@@ -853,8 +854,8 @@ sodium/noisetun, creates a down device and installs the key, sole peer, optional
 PSK, exact AllowedIPs, pinned endpoint and keepalive before device-up. Roaming
 is disabled. Owner supplies its existing memory packet table; worker RX stays
 in that bounded queue and never calls lwIP. No application callback or fixture
-descriptor enters production. Unsupported IPv6 owner configurations fail before
-resources; the outer peer family is independent of inner IPv4.
+descriptor enters production. Static IPv6-only and dual-family owner configurations
+use the same startup path; the outer UDP family is independent of either inner family.
 
 The tunnel gate counts admitted submit calls and closes/drains them before
 engine teardown. Late owner output returns closed. Engine cancellation wakes
@@ -1105,5 +1106,66 @@ Cold-start lanes begin with UDP, without a TCP warmup. Harness readiness accepts
 partial JSON publication only within its bounded deadline, records actual
 working directories, and reaps both peer generations on all exits.
 
-These local tests do not qualify IPv6, independent egress or future OS targets.
+These UDP ownership tests do not qualify independent egress or future OS targets.
 Dependency security release blocks remain in force.
+
+## Static inner IPv6
+
+The raw netif now dispatches IPv4 and IPv6 input and uses the same checked
+packet-output gate for either family. It installs the explicitly assigned IPv6
+address as preferred without a link-local address, autoconfiguration, DAD,
+router solicitation, DHCPv6 or MLD. Its output needs no neighbor discovery or
+link-layer address. Forwarding and IPv6 fragmentation/reassembly are disabled;
+the packet validator rejects all extension/fragment chains before stack input.
+TCP and UDP bind the exact configured local address matching their remote
+family; address order has no meaning. The common policy still checks local
+source, peer source, destination and tuple in both directions. No new backend
+operation or public ABI type is introduced.
+
+The opt-in `dual-stack` CTest lane runs TCP and UDP through the independent
+WireGuard Go peer for all four inner/outer combinations and IPv6-only owner
+configurations with either outer family. Peer receipt hashes verify exact
+4096-byte TCP and 101-byte UDP delivery. Tests also exercise prefix denial,
+missing-family denial, wrong UDP sender rejection, authentication and close.
+Client linker observations require exactly one pinned outer UDP socket and no
+host resolver call. This is local functional coverage; independent leakage,
+path MTU qualification and future operating systems keep their separate gates.
+The new private address conversion header remains a vendor adapter and is
+registered in both top-level and standalone portability inventories, including
+production-only builds.
+
+## MTU and constrained-path evidence
+
+`wgc_config.mtu` limits inner IP bytes. The exact locked engine pads transport
+plaintext to a 16-byte multiple before adding its 16-byte header and 16-byte
+tag; it does not cap padding at the inner MTU. Use the provisioning equation
+and minimum-family constraints in `api.md`, including the extra four padding
+bytes at inner MTU 1420. The explicit `TCP_CALCULATE_EFF_SEND_MSS=1` port setting
+keeps MSS bounded by each netif MTU and IP family below the fixed 1360 ceiling.
+UDP already derives its whole-message limit from the same MTU.
+
+The `mtu` CTest label adds 16 local independent-peer cases. Eleven fitting
+paths cover both inner/outer families, IPv4 MTU 576, IPv6 minimum 1280,
+aligned MTU 1408, maximum 1420 and outer IPv6 budget 1280 with IPv4 inside.
+Each verifies 65536 TCP bytes plus orderly EOF, empty and exact-boundary UDP
+echoes, boundary-plus-one rejection and exact independent receipt digests.
+Owner-side instrumentation records actual submitted IP lengths, TCP segment
+data, UDP payload maxima and advertised SYN MSS. A transparent userspace UDP
+proxy records actual encrypted transport lengths and enforces a finite outer
+IP-size budget in both directions. Its boundary observation verifies the
+real engine overhead/padding, rather than assuming that inner MTU equals
+outer payload length.
+
+Five intentionally undersized paths pass the real handshake but drop oversized
+encrypted data without delivering ICMP. They exercise finite UDP receive,
+TCP read and backpressured write deadlines. The tests observe an actual pending
+UDP wait, close the tunnel and require that call to settle before accepting the
+bounded-close result. All proxy threads and peers settle on failure too.
+One case isolates the padding edge: inner IPv6 MTU 1420 produces 1504 outer
+IPv6 bytes and is dropped by a 1500-byte path, while inner MTU 1408 fits it.
+Only lengths, counts, deadlines and payload hashes are retained. The model
+filters ICMP by delivering only UDP; it is not a kernel MTU/firewall change or
+a claim about a deployment's ICMP behavior. Host route and resolver file hashes
+must remain unchanged, and the client still opens exactly one pinned UDP
+socket with no host DNS. Native deployment PMTU and independent leakage
+qualification retain their separate gates; dependency release blocks remain.

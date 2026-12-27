@@ -35,6 +35,8 @@ import (
 const identity = "wireguard-go f333402bd9cbe0f3eeb02507bd14e23d7d639280"
 const tunnelIP = "10.77.0.1"
 const clientIP = "10.77.0.2"
+const tunnelIP6 = "fd77::1"
+const clientIP6 = "fd77::2"
 const routedIP = "198.18.0.9"
 const echoPort = 7007
 
@@ -204,6 +206,14 @@ func (r *router) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 func (r *router) Write(bufs [][]byte, offset int) (int, error) {
 	for _, b := range bufs {
 		p := append([]byte(nil), b[offset:]...)
+		if len(p) >= 40 && p[0]>>4 == 6 {
+			if netip.AddrFrom16([16]byte(p[24:40])).String() == tunnelIP6 {
+				if _, err := r.Device.Write([][]byte{p}, 0); err != nil {
+					return 0, err
+				}
+			}
+			continue
+		}
 		if len(p) < 20 || p[0]>>4 != 4 {
 			continue
 		}
@@ -243,7 +253,7 @@ func setup(t tun.Device, c credentials, deviceOptions, peerOptions string) (*dev
 	return d, nil
 }
 func listenEcho(n *netstack.Net, addr string) (net.Listener, error) {
-	l, err := n.ListenTCPAddrPort(netip.MustParseAddrPort(fmt.Sprintf("%s:%d", addr, echoPort)))
+	l, err := n.ListenTCPAddrPort(netip.AddrPortFrom(netip.MustParseAddr(addr), echoPort))
 	if err != nil {
 		return nil, err
 	}
@@ -274,6 +284,7 @@ func listenEcho(n *netstack.Net, addr string) (net.Listener, error) {
 						}
 					}
 					if readErr != nil {
+						fmt.Printf("TCP_FINAL service=%s bytes=%d sha256=%x\n", addr, received, digest.Sum(nil))
 						return
 					}
 				}
@@ -363,7 +374,7 @@ func server(input, ready, advertise string, listenPort uint) error {
 	if err != nil {
 		return err
 	}
-	t, direct, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr(tunnelIP)}, nil, 1420)
+	t, direct, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr(tunnelIP), netip.MustParseAddr(tunnelIP6)}, nil, 1420)
 	if err != nil {
 		return err
 	}
@@ -373,7 +384,7 @@ func server(input, ready, advertise string, listenPort uint) error {
 		return err
 	}
 	r := newRouter(t, rt)
-	d, err := setup(r, c, fmt.Sprintf("listen_port=%d\n", requestedPort), "allowed_ip="+clientIP+"/32\n")
+	d, err := setup(r, c, fmt.Sprintf("listen_port=%d\n", requestedPort), "allowed_ip="+clientIP+"/32\nallowed_ip="+clientIP6+"/128\n")
 	if err != nil {
 		return err
 	}
@@ -383,6 +394,11 @@ func server(input, ready, advertise string, listenPort uint) error {
 		return err
 	}
 	defer l.Close()
+	l6, err := listenEcho(direct, tunnelIP6)
+	if err != nil {
+		return err
+	}
+	defer l6.Close()
 	rl, err := listenEcho(routed, routedIP)
 	if err != nil {
 		return err
@@ -391,7 +407,7 @@ func server(input, ready, advertise string, listenPort uint) error {
 	for _, service := range []struct {
 		net     *netstack.Net
 		address string
-	}{{direct, tunnelIP}, {routed, routedIP}} {
+	}{{direct, tunnelIP}, {direct, tunnelIP6}, {routed, routedIP}} {
 		flows, err := serveUDP(service.net, service.address)
 		if err != nil {
 			return err

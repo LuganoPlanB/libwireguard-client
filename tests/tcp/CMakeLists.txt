@@ -29,7 +29,7 @@ add_dependencies(tcp_flows wireguard-client)
 foreach(entry IN ITEMS socket connect wgc_private_tcp_write wgc_private_tcp_recv wgc_private_tcp_recved wgc_private_tcp_shutdown wgc_private_tcp_err wgc_private_tcp_abort
     wgc_private_tcp_output
     wgc_private_tcp_poll
-    wgc_private_pbuf_free wgc_private_pbuf_alloc wgc_private_ip4_input _ZN3wgc8platform5Mutex4lockEv
+    wgc_private_pbuf_free wgc_private_pbuf_alloc wgc_private_ip_input _ZN3wgc8platform5Mutex4lockEv
     _ZN3wgc8platform5Mutex8try_lockEv
     _ZN3wgc8platform5Event4waitENS_8DeadlineERKNS0_12CancellationE)
   target_link_options(tcp_flows PRIVATE "LINKER:--wrap=${entry}")
