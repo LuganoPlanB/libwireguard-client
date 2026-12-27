@@ -239,8 +239,8 @@ The fake backend exists only in `tests/platform/fake_runtime.cpp`, built as
 `wgc_test_fake_runtime` inside `if(BUILD_TESTING)`. A private compile definition
 is required by that source. It is not in `src/`, installed, or selected by a
 runtime option, environment variable or production-facing factory. Production
-callers cannot select it. No archive/build intended for production exists yet;
-its later source graph must exclude this test target and controls.
+callers cannot select it. The production `wireguard-client` source graph excludes
+this test target and its controls; its actual archive runs the production hook.
 
 The fake uses a bounded registry of 16 socket owners and a separate scripted
 ingress queue per open lifetime (16 entries, datagram limit plus one byte for
@@ -280,8 +280,8 @@ guarantee; strace is unavailable here. No host socket is opened by this suite.
 ## Build boundary rules
 
 `cmake/Portability.cmake` is shared build policy. The standalone platform project
-uses it now; the future top-level static-core build must include it, register
-its complete explicit source/header lists, and call the checks after composing
+and top-level static-core projects use it, register their complete explicit
+source/header lists, and call the checks after composing
 targets. Never obtain a build source list with a directory glob. The checker's
 directory walk detects additions missing from those explicit lists, including
 private headers; it does not select objects to compile.
@@ -328,9 +328,11 @@ When a production static target exists, call
 backend and checks archive members/demangled symbols for known fake runtime,
 test controls and network wrappers. This hook is already exercised on an
 isolated composition fixture archive, including Release and deliberately
-contaminated inputs. The deliverable production archive does not exist until
-static-core; that milestone must attach this same hook to the real artifact.
-No assertion about a shipping archive is made here.
+contaminated inputs. Static-core attaches this same hook to the actual
+`wireguard-client` STATIC target, including builds with testing disabled. The
+hook's CTest inspection runs when testing is enabled; source/backend composition
+checks remain active in production builds. Shipping readiness remains subject
+to the release gates in `docs/dependencies.md` and the later integration gates.
 
 Twenty-seven fixture cases exercise clean composition, poisoned build-host fields,
 unsupported target OS/architecture/pointer size, an actual packing ABI mismatch,
@@ -356,10 +358,10 @@ ctest --test-dir /absolute/scratch/platform-debug --output-on-failure \
 ```
 
 Repeat with Release and a separate build directory, and with Clang where
-available. Eight independent include consumers, one value/ownership test,
+available. Nine independent include consumers, one value/ownership test,
 six shared and twelve fake runtime cases, a positive network guard check and a fake
 archive import check remain registered. Three actual source/command/object
-boundary checks and 27 fixture cases bring the suite to 59 tests. They establish
+boundary checks and 27 fixture cases bring the suite to 60 tests. They establish
 interface isolation, in-memory runtime behavior and build boundary enforcement;
 they do not execute the declared tunnel, stack, packet, engine or a native UDP
 implementation. Run this accumulated portability suite after each later change.
@@ -450,7 +452,26 @@ a handler. These native tests establish primitive lifetime isolation, not a
 library UDP transport or an egress guarantee. The native imports probe remains
 separate from application socket/signal calls in the shutdown harness.
 
-All 16 native checks run alongside the 59 accumulated portability checks.
+All 16 native checks run alongside the 60 accumulated portability checks.
 The standalone project also configures/builds with `BUILD_TESTING=OFF`:
 source registration remains complete while fake backends, native test harnesses
 and their wrappers are absent from its compile graph and output artifacts.
+
+## Private lwIP clock adapter
+
+`src/internal/lwip_clock.*` implements only the upstream `sys_now` timer hook,
+using the portable Clock interface and no native headers or services. One stack
+owner initializes it before lwIP, checks its status around stack work, and stops
+it after all timer work. Failures are explicit: initialization returns a Status;
+an active failure latches the error and freezes the last tick until stop/restart.
+The C timer hook cannot carry an error, so the owner must stop processing on a
+latched failure. It never substitutes wall time. Calls are confined to that
+owner and must not race with initialization or shutdown. The single stack state
+is private to the library; it supplies no process hooks or application callbacks.
+
+The top-level private dependency smoke links this adapter with the real Linux
+backend and all selected noisetun/lwIP objects plus the locked static sodium.
+It injects clock failures at initialization and during use, checks sticky status,
+duplicate initialization, repeated stop and restart, then exercises dependency
+init/cleanup. Its linker clock wrapper is test-only. See `cmake/README.md` for
+the offline build recipe and single-archive, symbol-isolation and consumer audits.

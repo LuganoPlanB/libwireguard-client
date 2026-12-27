@@ -23,7 +23,8 @@ endforeach()
 wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/runtime.cpp"
   "${WGC_ROOT}/src/platform/linux/native.hpp")
 # Explicit registration; each header is the first and only project include.
-set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime)
+set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime lwip_clock)
+wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/lwip_clock.cpp")
 foreach(interface IN LISTS WGC_PRIVATE_INTERFACES)
   set(source "${CMAKE_CURRENT_BINARY_DIR}/isolate_${interface}.cpp")
   file(WRITE "${source}" "#include \"internal/${interface}.hpp\"\nint main() { return 0; }\n")
