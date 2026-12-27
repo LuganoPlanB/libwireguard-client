@@ -5,18 +5,21 @@
 #include <span>
 
 namespace wgc {
-// Call-duration view only. Validation and open must copy into bounded owned
-// storage before returning; asynchronous work must never retain these spans.
+// Borrowed view into an owned validated snapshot. It copies no keys. The
+// snapshot must outlive every consumer; asynchronous work never borrows app data.
 struct ConfigView {
     Endpoint peer{};
-    std::array<std::byte, 32> private_key{};
-    std::array<std::byte, 32> peer_key{};
+    std::span<const std::byte> private_key;
+    std::span<const std::byte> peer_key;
+    std::span<const std::byte> preshared_key;
     std::span<const Prefix> allowed;
     std::span<const Address> local_addresses;
     std::span<const Endpoint> dns_servers;
+    std::uint32_t mtu{};
+    std::uint32_t keepalive_seconds{};
     std::size_t queue_packet_limit{};
     std::size_t queue_byte_limit{};
 };
-[[nodiscard]] Status validate_config(const ConfigView&) noexcept;
+// Borrowed views are produced only by a validated owned ConfigSnapshot.
 } // namespace wgc
 #endif

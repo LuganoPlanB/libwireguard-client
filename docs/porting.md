@@ -1,13 +1,17 @@
 # Private module and port boundaries
 
-Linux x86_64 is the only client target. The declarations in `src/internal` are
-private design contracts, not an implemented transport or a public API. The
-standalone `tests/platform` project compiles each header independently using
-strict C++20. `runtime.hpp` declares the portable runtime, exercised by an
-isolated in-memory test backend. CMake boundary rules and deliberate-violation
-tests enforce the separation. `src/platform/linux` implements clock, thread,
-mutex, event and cancellation primitives; native UDP follows in outer-udp.
-No additional operating system is implemented here.
+Linux x86_64 is the only client target. Implemented pieces include the C error
+and configuration utilities, owned configuration snapshot, exception guards and
+runtime primitives. Transport facades remain private design contracts. The
+standalone `tests/platform` project compiles all thirteen portable private headers
+in `src/internal` and `src/config.hpp` independently as the first and only project
+include under strict C++20. `internal/config.hpp` and `config.hpp` have distinct
+consumers for their borrowed-view and owned-snapshot interfaces. `runtime.hpp`
+declares the portable runtime, exercised by the isolated in-memory backend and
+real Linux implementation. CMake boundary rules and deliberate-violation tests
+enforce the separation. `src/platform/linux` implements clock, thread, mutex,
+event and cancellation primitives; native UDP follows in outer-udp. No additional
+operating system is implemented here.
 
 ## Source dependencies
 
@@ -16,14 +20,19 @@ All first-party implementations will be C++20 except narrow C vendor bridges.
 
 ```mermaid
 flowchart TD
-  api[Future C ABI implementation] --> tunnel[tunnel: orchestration]
-  tunnel --> config[config: validation and bounded snapshot]
+  api[C ABI utilities and future transport entries] --> tunnel[tunnel: orchestration]
+  api --> config[config: validation and bounded snapshot]
+  api --> boundary[portable exception and output guards]
+  tunnel --> config
   tunnel --> policy[policy: address and route decisions]
   tunnel --> owner[owner: stack command facade]
   tunnel --> engine[engine: device facade]
   owner --> packet[packet: owned counted bytes]
   engine --> packet
   config --> types[types: addresses, deadlines, status, IDs]
+  config --> validation[private config backend interface]
+  validation -. implementation only .-> sodium_validation[isolated validation and wipe adapter]
+  sodium_validation --> sodium[locked libsodium]
   policy --> types
   packet --> types
   owner -. implementation only .-> stack[lwIP owner, packet, stream, datagram, resolver]
@@ -31,14 +40,18 @@ flowchart TD
   owner -. implementation only .-> platform[private platform runtime]
   bridge --> platform
   stack --> lwip[lwIP C sources]
-  bridge --> nt[noisetun C sources and sodium]
+  bridge --> nt[noisetun C sources]
+  nt --> sodium
   platform --> linux[Linux backend]
 ```
 
-The header include graph is acyclic: `types` is the leaf; `config`, `policy`
-and `packet` include it; `runtime` also includes only `types` locally;
-`engine` and `owner` include `config` and `packet`;
-`tunnel` includes `config` and `owner`. The tunnel implementation may include
+The header include graph is acyclic: `types` is the private C++ value leaf;
+`internal/config`, `policy`, `packet` and `runtime` depend on it. `src/config.hpp`
+adds the owned snapshot over `internal/config.hpp` and the public C value types.
+The portable API guards, operation seam and config-backend interface also use
+the public C value types without exposing vendor storage. `engine` and `owner`
+include `internal/config` and `packet`; `tunnel` includes `internal/config` and
+`owner`. The tunnel implementation may include
 `engine`, `policy` and portable `wgc::platform` runtime declarations. These
 portable runtime headers expose no OS or vendor types; orchestration may use
 them without selecting a backend. Config and policy remain value-only and do
@@ -47,6 +60,18 @@ include native OS/backend or vendor headers. Callbacks allow owner and engine
 to exchange packets without including one another. The runtime cannot call
 upward into orchestration. Composition owns all callback contexts and the
 owner-to-engine transmit admission gate.
+
+`src/config.cpp` validates caller input and owns its snapshot through the narrow
+`src/internal/config_backend.hpp` interface. Only the implementation in
+`src/internal/config_backend.cpp` includes upstream sodium headers and types.
+That isolated adapter uses the exact locked implementation table and upstream
+failure/zero-result checks for pure validation, and sodium's secure wipe for
+owned key storage and temporaries. It does not initialize sodium or access its
+mutable dispatch; the future engine still uses ordinary initialization and
+dispatch. A dependency upgrade must recheck the private interface, table
+immutability, primitive purity, wipes and parity with the initialized public
+backend. See `api.md` for the tested ownership/error contract. Config and policy
+implementations keep OS and vendor headers outside their common layer.
 
 Noisetun API calls belong only in the engine implementation and its C bridge.
 The pinned `wireguard.h` is incompatible with strict C++20; use the independently
@@ -67,11 +92,11 @@ No vendor allocator crosses into a caller; copy or release on its owning side.
 
 | Interface | Owner and permissible calls | Buffer and callback lifetime |
 | --- | --- | --- |
-| Types, config, policy | Value checks may run on caller threads, without I/O | Network-order address octets, host-order port, monotonic nanosecond deadline; config spans last only for the call. Validate counts and bounds, then copy before asynchronous use. Reject scoped addresses until a scope contract exists. |
-| Tunnel | Open/close serialized on a control thread; flow operations may come from caller threads while open | Owns immutable validated configuration, owner, engine and transmit gate. Contains all exceptions at future C entry points; status errors never cause host fallback. Closing rejects new commands, then closes and drains transmit admission before engine stop. |
+| Types, config, policy | Value checks may run on caller threads, without I/O | Network-order address octets, host-order port and monotonic nanosecond deadline. Public caller buffers are borrowed only during validation/open. Validate bounded arrays into an owned `ConfigSnapshot`; its noncopyable secret storage wipes transferred and released buffers. Internal `ConfigView` copies only metadata and spans into that snapshot, including keys; those spans remain valid while the snapshot lives. Reject scoped addresses until a scope contract exists. |
+| Tunnel | Open/close serialized on a control thread; flow operations may come from caller threads while open | Owns the immutable validated snapshot, owner, engine and transmit gate. Keeps snapshot-backed views alive through owner/engine shutdown and joins; it never duplicates secret arrays in another config value. Contains all exceptions at future C entry points; status errors never cause host fallback. Closing rejects new commands, then closes and drains transmit admission before engine stop. |
 | Packet | Exactly one owner; move into each bounded queue | `Packet::copy` checks caller limit before allocation; span from `bytes` is borrowed until move/destruction. Every submit/receive consumes even when rejected. Queue admission enforces both packet and byte budgets. No retained app span. |
 | Owner | One stack worker owns every lwIP object and timer; caller threads use only the command facade | Copies write/name inputs before return. Outputs are copied within read; count is zero on failure. Generation-checked flow IDs prevent stale reuse. Every transmit, including timers and queued work, passes through the tunnel-owned gate. Receive queues owned authenticated packets; never calls lwIP on engine workers. Resolve completion and flow data remain owner-owned until consumed/cancelled. |
-| Engine | Control thread starts/stops; stack owner submits only through the tunnel gate; vendor workers invoke receive | Start owns transport preopen. Submit never overlaps start/stop. Receive callback consumes an authenticated packet and queues it without app/lwIP calls; owner ingress remains alive until engine join. Catch allocation/other exceptions before returning through C. Workers never invoke lifecycle operations. |
+| Engine | Control thread starts/stops; stack owner submits only through the tunnel gate; vendor workers invoke receive | Start owns transport preopen. Copies of `ConfigView` borrow the tunnel-owned snapshot; any required vendor-owned key state must have explicit teardown/wiping at its adapter. Submit never overlaps start/stop. Receive callback consumes an authenticated packet and queues it without app/lwIP calls; owner ingress and snapshot remain alive until engine join. Catch allocation/other exceptions before returning through C. Workers never invoke lifecycle operations. |
 | Platform runtime | Native owners remain opaque; only internal adapters use them | No descriptors, pthread objects, native address structs or system error numbers cross common headers. No generic host connect, resolver, caller transport hook or bypass. |
 
 Facade move operations require stopped objects with no concurrent operations;
@@ -358,10 +383,11 @@ ctest --test-dir /absolute/scratch/platform-debug --output-on-failure \
 ```
 
 Repeat with Release and a separate build directory, and with Clang where
-available. Nine independent include consumers, one value/ownership test,
+available. Thirteen independent include consumers, one value/ownership test,
 six shared and twelve fake runtime cases, a positive network guard check and a fake
 archive import check remain registered. Three actual source/command/object
-boundary checks and 27 fixture cases bring the suite to 60 tests. They establish
+boundary checks plus three API/config common-object import checks and 27 fixture
+cases bring the portability suite to 67 tests. They establish
 interface isolation, in-memory runtime behavior and build boundary enforcement;
 they do not execute the declared tunnel, stack, packet, engine or a native UDP
 implementation. Run this accumulated portability suite after each later change.
@@ -452,10 +478,13 @@ a handler. These native tests establish primitive lifetime isolation, not a
 library UDP transport or an egress guarantee. The native imports probe remains
 separate from application socket/signal calls in the shutdown harness.
 
-All 16 native checks run alongside the 60 accumulated portability checks.
+All 16 native checks run alongside the 67 accumulated portability checks,
+for 83 standalone tests in total.
 The standalone project also configures/builds with `BUILD_TESTING=OFF`:
-source registration remains complete while fake backends, native test harnesses
-and their wrappers are absent from its compile graph and output artifacts.
+source registration remains complete while fake backends, native runtime test
+harnesses and their wrappers are absent from its compile graph and output
+artifacts. The thirteen isolated header consumers, value consumer, common probe
+and three common API/config objects remain compiled: 18 units in this OFF lane.
 
 ## Private lwIP clock adapter
 

@@ -14,6 +14,14 @@ endif()
 wgc_select_backend(WGC_SELECTED_BACKEND)
 
 get_filename_component(WGC_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+wgc_common_objects(wgc_api "${WGC_ROOT}/src/api.cpp")
+target_include_directories(wgc_api PRIVATE "${WGC_ROOT}/include")
+wgc_common_objects(wgc_api_operation "${WGC_ROOT}/src/internal/api_operation.cpp")
+target_include_directories(wgc_api_operation PRIVATE "${WGC_ROOT}/include")
+wgc_common_objects(wgc_config "${WGC_ROOT}/src/config.cpp")
+target_include_directories(wgc_config PRIVATE "${WGC_ROOT}/include" "${WGC_ROOT}/src")
+wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/config_backend.cpp")
+wgc_register_files(COMMON "${WGC_ROOT}/include/wireguard_client.h")
 set(WGC_TEST_FILES values.cpp fake_runtime.cpp fake_contract.cpp shared_contract.cpp
   network_guard.cpp network_guard_test.cpp fake_control.hpp contract_cases.hpp network_guard.hpp
   linux_runtime.cpp linux_shutdown.cpp)
@@ -23,18 +31,30 @@ endforeach()
 wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/runtime.cpp"
   "${WGC_ROOT}/src/platform/linux/native.hpp")
 # Explicit registration; each header is the first and only project include.
-set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime lwip_clock)
+set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime lwip_clock
+  api_boundary api_operation config_backend)
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/lwip_clock.cpp")
 foreach(interface IN LISTS WGC_PRIVATE_INTERFACES)
   set(source "${CMAKE_CURRENT_BINARY_DIR}/isolate_${interface}.cpp")
   file(WRITE "${source}" "#include \"internal/${interface}.hpp\"\nint main() { return 0; }\n")
   add_executable(interface_${interface} "${source}")
   wgc_register_files(COMMON "${WGC_ROOT}/src/internal/${interface}.hpp")
-  target_include_directories(interface_${interface} PRIVATE "${WGC_ROOT}/src")
+  target_include_directories(interface_${interface} PRIVATE "${WGC_ROOT}/src" "${WGC_ROOT}/include")
   wgc_configure_cpp_target(interface_${interface} TEST)
   add_test(NAME portability-interface-${interface} COMMAND interface_${interface})
   set_tests_properties(portability-interface-${interface} PROPERTIES LABELS portability TIMEOUT 5)
 endforeach()
+
+# The snapshot header lives outside internal/; keep its consumer distinct from
+# the borrowed internal/config.hpp view checked above.
+set(snapshot_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_config_snapshot.cpp")
+file(WRITE "${snapshot_source}" "#include \"config.hpp\"\nint main() { return 0; }\n")
+add_executable(interface_config_snapshot "${snapshot_source}")
+wgc_register_files(COMMON "${WGC_ROOT}/src/config.hpp")
+target_include_directories(interface_config_snapshot PRIVATE "${WGC_ROOT}/src" "${WGC_ROOT}/include")
+wgc_configure_cpp_target(interface_config_snapshot TEST)
+add_test(NAME portability-interface-config_snapshot COMMAND interface_config_snapshot)
+set_tests_properties(portability-interface-config_snapshot PROPERTIES LABELS portability TIMEOUT 5)
 
 add_executable(interface_values values.cpp)
 target_include_directories(interface_values PRIVATE "${WGC_ROOT}/src")
@@ -120,7 +140,7 @@ endif()
 set(probe "${CMAKE_CURRENT_BINARY_DIR}/common_contract.cpp")
 file(WRITE "${probe}" "#include \"${WGC_ROOT}/src/internal/types.hpp\"\nint wgc_portability_probe() { return static_cast<int>(wgc::Endpoint{}.port); }\n")
 wgc_common_objects(common_contract "${probe}")
-wgc_add_boundary_checks(portability ROOTS "${WGC_ROOT}/src" "${CMAKE_CURRENT_LIST_DIR}"
+wgc_add_boundary_checks(portability ROOTS "${WGC_ROOT}/src" "${WGC_ROOT}/include" "${CMAKE_CURRENT_LIST_DIR}"
   COMMON_OBJECTS common_contract)
 
 if(BUILD_TESTING)
