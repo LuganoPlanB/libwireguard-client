@@ -20,6 +20,11 @@ wgc_common_objects(wgc_api_operation "${WGC_ROOT}/src/internal/api_operation.cpp
 target_include_directories(wgc_api_operation PRIVATE "${WGC_ROOT}/include")
 wgc_common_objects(wgc_config "${WGC_ROOT}/src/config.cpp")
 target_include_directories(wgc_config PRIVATE "${WGC_ROOT}/include" "${WGC_ROOT}/src")
+wgc_common_objects(wgc_policy "${WGC_ROOT}/src/policy.cpp")
+target_include_directories(wgc_policy PRIVATE "${WGC_ROOT}/src")
+wgc_common_objects(wgc_packet_validation "${WGC_ROOT}/src/packet_validation.cpp")
+target_include_directories(wgc_packet_validation PRIVATE "${WGC_ROOT}/src")
+wgc_register_files(COMMON "${WGC_ROOT}/src/packet_validation.hpp")
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/config_backend.cpp")
 wgc_register_files(COMMON "${WGC_ROOT}/include/wireguard_client.h")
 set(WGC_TEST_FILES values.cpp fake_runtime.cpp fake_contract.cpp shared_contract.cpp
@@ -55,6 +60,14 @@ target_include_directories(interface_config_snapshot PRIVATE "${WGC_ROOT}/src" "
 wgc_configure_cpp_target(interface_config_snapshot TEST)
 add_test(NAME portability-interface-config_snapshot COMMAND interface_config_snapshot)
 set_tests_properties(portability-interface-config_snapshot PROPERTIES LABELS portability TIMEOUT 5)
+
+set(packet_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_packet_validation.cpp")
+file(WRITE "${packet_source}" "#include \"packet_validation.hpp\"\nint main() { return 0; }\n")
+add_executable(interface_packet_validation "${packet_source}")
+target_include_directories(interface_packet_validation PRIVATE "${WGC_ROOT}/src")
+wgc_configure_cpp_target(interface_packet_validation TEST)
+add_test(NAME portability-interface-packet_validation COMMAND interface_packet_validation)
+set_tests_properties(portability-interface-packet_validation PROPERTIES LABELS portability TIMEOUT 5)
 
 add_executable(interface_values values.cpp)
 target_include_directories(interface_values PRIVATE "${WGC_ROOT}/src")

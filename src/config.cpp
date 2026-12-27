@@ -1,6 +1,7 @@
 #include "config.hpp"
 #include "internal/api_boundary.hpp"
 #include "internal/config_backend.hpp"
+#include "internal/policy.hpp"
 #include <algorithm>
 #include <cstring>
 #include <utility>
@@ -20,6 +21,20 @@ bool shape(const wgc_address& address) noexcept {
     const auto octets = std::span(address.octets);
     if (zero(octets.first(10)) && octets[10] == 255 && octets[11] == 255) return false;
     return !(octets[0] == 0xfe && (octets[1] & 0xc0) == 0x80);
+}
+
+bool prefix_valid(const wgc_prefix& prefix) noexcept {
+    const auto& address = prefix.address;
+    if (address.family == WGC_IPV4)
+        return prefix.length <= 32 && zero(std::span(address.octets).subspan(4));
+    if (address.family != WGC_IPV6 || prefix.length > 128) return false;
+    // Reject only prefixes wholly contained in unsupported concrete-address
+    // ranges. Broader routes have the same admission before/after masking host
+    // bits, even when their representative looks mapped or scope-dependent.
+    const auto bytes = std::span(address.octets);
+    if (prefix.length >= 96 && zero(bytes.first(10)) && bytes[10] == 255 && bytes[11] == 255)
+        return false;
+    return !(prefix.length >= 10 && bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80);
 }
 bool unicast(const wgc_address& address, bool outer) noexcept {
     if (!shape(address)) return false;
@@ -101,7 +116,7 @@ wgc_error make_config_snapshot(const wgc_config* input, std::unique_ptr<ConfigSn
         if (ipv6 && input->mtu < 1280) return WGC_INVALID;
         for (std::size_t i = 0; i < input->allowed_prefix_count; ++i) {
             const auto& prefix = input->allowed_prefixes[i];
-            if (!shape(prefix.address) || prefix.length > (prefix.address.family == WGC_IPV4 ? 32u : 128u) ||
+            if (!prefix_valid(prefix) ||
                 (prefix.address.family == WGC_IPV4 ? !ipv4 : !ipv6)) return WGC_INVALID;
         }
         if (input->resolver != nullptr && (!endpoint_valid(*input->resolver, false) ||
@@ -132,6 +147,8 @@ wgc_error make_config_snapshot(const wgc_config* input, std::unique_ptr<ConfigSn
         if (input->resolver != nullptr) {
             candidate->dns_[0] = endpoint_value(*input->resolver);
             candidate->dns_count_ = 1;
+            if (check_destination(candidate->dns_[0].address, candidate->view()) != Status::ok)
+                return WGC_DENIED;
         }
         out = std::move(candidate);
         return WGC_OK;

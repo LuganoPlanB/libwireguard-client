@@ -23,6 +23,11 @@ wgc_common_objects(wgc_api_operation "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/a
 target_include_directories(wgc_api_operation PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 wgc_common_objects(wgc_config "${CMAKE_CURRENT_SOURCE_DIR}/src/config.cpp")
 target_include_directories(wgc_config PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+wgc_common_objects(wgc_policy "${CMAKE_CURRENT_SOURCE_DIR}/src/policy.cpp")
+target_include_directories(wgc_policy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+wgc_common_objects(wgc_packet_validation "${CMAKE_CURRENT_SOURCE_DIR}/src/packet_validation.cpp")
+target_include_directories(wgc_packet_validation PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/packet_validation.hpp")
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/include/wireguard_client.h")
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/api_boundary.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/api_operation.hpp")
@@ -47,7 +52,7 @@ target_include_directories(wgc_config_backend PRIVATE "${CMAKE_CURRENT_SOURCE_DI
   "${WGC_DEP_ROOT}/source/libsodium-1.0.23/src/libsodium")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/internal/config_backend.cpp"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
-target_link_libraries(wireguard-client PRIVATE wgc_api wgc_api_operation wgc_config wgc_config_backend)
+target_link_libraries(wireguard-client PRIVATE wgc_api wgc_api_operation wgc_config wgc_config_backend wgc_policy wgc_packet_validation)
 # The source inventory remains complete in production-only configurations.
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/header.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/header.cpp"
@@ -62,10 +67,16 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/header.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/config_parity.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform/network_guard.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform/network_guard.hpp")
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/decisions.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/envelopes.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/engine_bridge.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/engine_bridge.h")
 if(BUILD_TESTING)
   add_subdirectory(tests/link)
   add_subdirectory(tests/api)
+  add_subdirectory(tests/policy)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/api" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/api" "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy"
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")
