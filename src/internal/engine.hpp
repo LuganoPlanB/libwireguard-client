@@ -6,11 +6,13 @@
 
 namespace wgc {
 struct EngineCallbacks {
-    // Engine workers transfer authenticated inner bytes into a bounded queue.
-    // Always consumes packet, even on failure. Never calls lwIP or app code.
-    Status (*received)(void* context, Packet packet) noexcept;
-    void* context;
+    // Address-stable memory TUN table owned by Owner, alive through stop.
+    const void* packet_ops{};
+    // Actor-only bounded TUN queue admission after the tunnel gate.
+    Status (*transmit)(void* context, Packet packet) noexcept{};
+    void* context{};
 };
+struct EngineStats { std::uint64_t transmitted{}, received{}; bool authenticated{}; };
 class Engine {
 public:
     Engine() noexcept;
@@ -25,11 +27,15 @@ public:
     // Single stack-owner thread through tunnel's transmit gate only; transfers
     // bytes to bounded engine queue. No submit may overlap start or stop.
     [[nodiscard]] Status submit(Packet packet) noexcept;
+    [[nodiscard]] Status status() const noexcept;
+    [[nodiscard]] Status stats(EngineStats&) const noexcept;
+    // Wake adapters without freeing their state. Control serializes with stop.
+    void cancel() noexcept;
     // Control thread only, never from callbacks. Tunnel first closes transmit
     // admission and waits for in-flight submit calls; late owner callbacks are
     // rejected at that gate without entering Engine. Then wake, join, close.
     // Returns only after no callback can run; idempotent on a stopped object.
-    void stop() noexcept;
+    [[nodiscard]] Status stop() noexcept;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

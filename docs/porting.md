@@ -842,3 +842,97 @@ preemption after the sleep query. Test observer notifications synchronize with
 their predicate-wait mutex; repeated focused runs retain every execution result.
 All holds have bounded cleanup and joined users. These are native local stack
 checks, not a live tunnel, TCP/UDP flow or independent-peer qualification.
+
+## Real device lifecycle wiring
+
+`lifecycle_api.cpp` and `tunnel.cpp` implement the C lifecycle with a separate
+atomic process slot, an owned validated snapshot and a serialized control path.
+The owner starts before the engine, with transmit admission closed. `engine.cpp`
+preopens the immutable UDP bind, then `engine_bridge.c` initializes ordinary
+sodium/noisetun, creates a down device and installs the key, sole peer, optional
+PSK, exact AllowedIPs, pinned endpoint and keepalive before device-up. Roaming
+is disabled. Owner supplies its existing memory packet table; worker RX stays
+in that bounded queue and never calls lwIP. No application callback or fixture
+descriptor enters production. Unsupported IPv6 owner configurations fail before
+resources; the outer peer family is independent of inner IPv4.
+
+The tunnel gate counts admitted submit calls and closes/drains them before
+engine teardown. Late owner output returns closed. Engine cancellation wakes
+the memory TUN and UDP readers without freeing contexts; explicit close joins
+engine workers/peer timers before stopping the owner. The snapshot outlives
+both. Closed handles retain only their historical status and may coexist with
+a newly opened generation. Status distinguishes local readiness from a handshake
+observed in that generation, with no present-liveness claim; see `api.md`.
+The immutable snapshot now belongs to the serialized tunnel control state.
+Close destroys it exactly once after joins even on a terminal error, before
+releasing the process slot; concurrent close calls never race its wipe.
+
+The narrow C bridge has additional coupling to the locked engine's private
+device/peer structures. This is defensive lifecycle glue, not a crypto change:
+`up_locked` at this pin ignores pthread creation failures. After up the bridge
+requires every mandatory worker and the complete selected RTC pipeline. An RTC
+thread failure also leaves an initialized SPSC queue outside the pin's counted
+worker range; the bridge destroys that unstarted queue before normal shutdown.
+No running worker can refer to it. Native fault tests reproduce the former
+eventfd leak and require exact fd/thread baselines after each failure and retry.
+Review these fields, initialization and ownership assumptions on every pin update.
+
+Shutdown first cancels TUN/bind, then calls down to join users and stop peer
+timers, wipes the vendor-owned static private key, PSK and precomputed shared
+secret, and calls the normal engine close to clear pending handshakes/keypairs
+and release vendor resources. Temporary bridge key copies and status structs
+use sodium_memzero on every path. No key or packet data enters diagnostics.
+
+The `lifecycle` CTest lane provisions a separate loopback peer process with
+disposable identities in `tests/integration`, using only keepalives for traffic.
+It covers a real handshake in inline and worker modes, optional PSK, wrong key,
+silent peer, concurrent opens, strict status layout and startup resource faults.
+The peer's pipe coordination belongs only to the harness. These are local same-
+engine feasibility checks; standalone cross-implementation interoperability,
+application flow delivery and independent egress observation remain later gates.
+All security/release blocks in `dependencies.md` remain in force.
+
+## Teardown and generation qualification
+
+Transmit admission and its active count share one atomic word. Submit makes
+one CAS attempt and uses the packet ring's try-lock path, without a blocking
+gate mutex. Close atomically shuts admission, then waits for admitted submits.
+Completion decrements without acquiring another lock. Ten-millisecond bounded
+event waits recheck the count even if a signal fails. On event/clock failure,
+control joins the sole owner producer early, retaining its packet adapter and
+all callback contexts through engine join. This exceptional join order makes
+quiescence independent of the failed drain primitive. Normal order remains
+gate drain, engine stop/join, owner stop/join. Control operations reject owner-
+thread self-close/cancel before acquiring their mutex. No app callback exists.
+
+Before removing its netif the owner aborts active, time-wait and bound TCP PCBs
+and closes listen PCBs on the owner thread. Owner-specific timeout/context pairs
+are removed. Static lwIP cyclic timers have no generation-owned context and
+are rebased by sys_restart_timeouts after one-time lwIP initialization. DNS/UDP
+state is absent because those modules remain disabled; enabling them requires
+matching teardown and native tests in their later milestones.
+
+The exact noisetun peer/device release sites receive a small lifetime patch
+from `cmake/ports/noisetun/SecureTeardown.cmake`. It verifies both original file
+hashes and inserts upstream wg_secure_zero immediately before both partial and
+normal peer/device frees, including failed peer construction before the adapter
+receives a handle. It changes no crypto operation, protocol or input archive.
+The patch-integrity test checks four sites and rejects altered input. Upgrade
+the hash-bound patch deliberately with the dependency review, never by bypass.
+
+At this pin remove_all_peers discards peer references when its close-time
+calloc fails. The bridge downs the device then removes its sole peer with a
+stack public-key copy, avoiding that allocation before device close. A native
+regression first reproduced eight retained allocations and five peer timer
+threads; the corrected same-fault run must restore the exact allocation/thread
+baseline and open/close a new generation under the same cleanup pressure.
+
+The native lifecycle teardown lane checks 1000 open/double-close cycles with
+fd, thread, tracked queue/pool allocation and secret-wipe baselines; 100 paired
+concurrent closes; partial staged-queue and timer failures; gate signal/wait
+failures during an observed held submit; a held canceled TUN callback that
+prevents slot reuse until join; old-handle/callback isolation; owner readiness
+failure; permanent live-bind loss; seeded PCB cleanup; and a simulated 60-day
+monotonic suspend gap followed by explicit cancellation and fresh open. Every
+held test operation has a bounded release/join cleanup. These native local
+checks do not qualify another OS, standalone interoperability or egress safety.

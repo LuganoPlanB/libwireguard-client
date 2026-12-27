@@ -134,6 +134,16 @@ Sources (reviewed 2026-12-26):
 
 ## Updating
 
+The production lifecycle adds a hash-checked lifetime-only patch in
+`cmake/ports/noisetun/SecureTeardown.cmake`: upstream secure-zero is inserted
+before all normal/partial peer and device frees. The adapter also checks the
+pin's ignored worker-start failures, disposes unstarted RTC queues and removes
+the sole peer without the close-time list allocation that can otherwise lose
+its timer threads under OOM. See `porting.md` and the `lifecycle` regressions.
+These corrections do not resolve any engine security, TCP, DNS, interop or
+egress release block above. Pin updates must requalify the private structures,
+four patch sites, cancellation/join order and failure cleanup before use.
+
 The libwireguard-client maintainers own updates; the milestone writer proposes
 each change and an independent reviewer accepts it. Refresh upstream supported
 branches, releases, security reports and primary advisories before changing a
