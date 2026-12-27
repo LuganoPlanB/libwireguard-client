@@ -1169,3 +1169,44 @@ a claim about a deployment's ICMP behavior. Host route and resolver file hashes
 must remain unchanged, and the client still opens exactly one pinned UDP
 socket with no host DNS. Native deployment PMTU and independent leakage
 qualification retain their separate gates; dependency release blocks remain.
+
+## Bounded resolver transport
+
+`dns.hpp` is a portable private interface, independently compiled by the
+platform suite including `BUILD_TESTING=OFF`. `resolver_api.cpp` uses the common
+C exception/output guard and pins tunnel call admission through result copying.
+`resolver.cpp` is a registered vendor adapter solely for the locked sodium
+transaction randomness. It includes no native networking headers and creates
+only existing inner `Datagram` flows. The normal owner alone touches UDP PCBs,
+pbufs, packet permissions and teardown; parsing occurs on the calling thread
+over its owned bounded response. The admitted call keeps the immutable
+configuration alive through close. There is no global resolver state or cache.
+Resolver allocation uses nonwaiting slot attempts, distinguishing internal
+mutex contention from context exhaustion. Only contention retries, with private
+one-millisecond waits capped by the original lookup deadline. Per-generation
+admission limits resolver calls to 32, including at most 64 temporary Linux wake
+descriptors. UDP initialization uses that same deadline. Cleanup publishes sticky
+cancellation and uses an immutable owner-wake copy while parent admission is
+still pinned. It never waits behind the owner's queue mutex after expiry.
+The ordinary retained UDP cancellation path still uses its detachable wake pair.
+An owner held during actual PCB allocation verifies bounded initialization and
+cleanup; further lookups under that held slot lock respect finite/zero deadlines.
+Actual UDP context exhaustion still returns resource immediately. Consecutive
+normal calls use no consumer retry, and exact query receipts reject duplicates.
+
+The upstream lwIP DNS app remains excluded and `LWIP_DNS=0` is unchanged because
+its advisory gate has not been resolved. This private parser does not imply
+that the upstream resolver is fixed. Keep all engine/TCP/DNS release gates in
+`dependencies.md`. The `resolver` tests exercise bounded wire parsing and an
+independent local peer's controlled inner resolver, including wrong-source
+injection and zero host lookup attempts. These local checks do not replace
+independent egress qualification or establish support for another platform.
+
+Hostname dialing stays in `resolver_api.cpp`: one counted tunnel call pins the
+immutable configuration across lookup, numeric candidate admission and result
+publication. Each failed stream is canceled/released before a definitive-reset
+retry, and each attempt receives the same original absolute deadline. There is
+no alternate-family fallback. The per-stream C handle owns a fixed 255-byte
+original-name buffer for caller TLS verification/SNI; no vendor type, allocator
+or borrowed input survives in it. The readonly metadata remains tied to that
+handle through close and cannot reference a later tunnel generation.

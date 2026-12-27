@@ -62,18 +62,20 @@ portable/runtime regression lane. Dependency objects are not yet a distributable
 SDK; the initial public types/error-name ABI is in `include/wireguard_client.h`.
 Lifecycle and numeric TCP dial/read/write/cancel/release exports are implemented.
 TCP write half-close is exported with stream I/O. Connected UDP exports preserve
-whole messages, including empty ones. Resolver operations and relocatable
-installation follow later.
+whole messages, including empty ones. Bounded resolver, hostname dial and
+borrowed original-name metadata operations are exported. Relocatable
+installation follows later.
 
 ## Static archive and namespace
 
 The `wireguard-client` STATIC target produces `libwireguard-client.a`, containing
-twenty-three distinct relocatable ELF members: `vendor.o`, `clock.o`, `runtime.cpp.o`,
+twenty-five distinct relocatable ELF members: `vendor.o`, `clock.o`, `runtime.cpp.o`,
 `api.cpp.o`, `api_operation.cpp.o`, `config.cpp.o`, `config_backend.cpp.o`,
 `policy.cpp.o`, `packet_validation.cpp.o`, `udp.cpp.o`, `bind.cpp.o`,
 `bind_bridge.c.o`, `packets.cpp.o`, `packets_bridge.c.o`, `owner.cpp.o`,
 `lifecycle_api.cpp.o`, `tunnel.cpp.o`, `engine.cpp.o`, `engine_bridge.c.o`,
-`stream.cpp.o`, `stream_api.cpp.o`, `datagram.cpp.o` and `datagram_api.cpp.o`.
+`stream.cpp.o`, `stream_api.cpp.o`, `datagram.cpp.o`, `datagram_api.cpp.o`,
+`resolver.cpp.o` and `resolver_api.cpp.o`.
 The API/config objects implement the error-name and validation queries documented in
 `docs/api.md`. GNU `ld -r --whole-archive` absorbs every object in the locked
 sodium archive together with the explicit noisetun/lwIP objects. This retains
@@ -114,3 +116,12 @@ sodium, noisetun, lwIP or OpenSSL library is allowed. A fully static libc/C++
 runtime consumer is not claimed here. Do not copy those system runtimes into
 the archive. `private-deps/licenses/` retains verified noisetun LICENSE/NOTICE,
 lwIP COPYING, sodium LICENSE/AUTHORS and deps.lock for later packaging.
+
+The archive also contains `resolver.cpp.o` and `resolver_api.cpp.o` for bounded
+A/AAAA lookup over the existing connected inner UDP adapter. The vendor DNS app
+and its advisory remain disabled/release-blocking as recorded in
+`docs/dependencies.md`; no dependency pin or upstream protocol/crypto code changes.
+The `resolver` CTest label includes a parser check and, with the explicit
+`WGC_INTEROP_LAB_BINARY`, a controlled independent local resolver. Rebuild that
+test-only binary from the current `tests/interop` sources before this lane.
+Normal and testing-OFF builds have no Go/Python dependency on that fixture.

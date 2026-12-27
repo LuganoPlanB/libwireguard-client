@@ -33,9 +33,13 @@ public:
     explicit Datagram(std::unique_ptr<Impl>) noexcept;
     ~Datagram();
     [[nodiscard]] Status opened() noexcept;
+    [[nodiscard]] Status opened(Deadline) noexcept;
     [[nodiscard]] Status send(std::span<const std::byte>, Deadline) noexcept;
     [[nodiscard]] Status receive(std::span<std::byte>, std::size_t&, Endpoint&, Deadline) noexcept;
     [[nodiscard]] Status cancel() noexcept;
+    // Private resolver owns the only caller and pins the parent call through
+    // cleanup. Do not wait behind owner initialization after its deadline.
+    void abandon() noexcept;
     [[nodiscard]] DatagramStats stats() const noexcept;
 private:
     friend class Datagrams;
@@ -46,7 +50,8 @@ public:
     Datagrams() noexcept;
     ~Datagrams();
     [[nodiscard]] Status initialize(const ConfigView&, PacketPolicy&, void (*)(void*) noexcept, void*) noexcept;
-    [[nodiscard]] Status open(Endpoint, std::shared_ptr<Datagram>&, const std::atomic<Status>&) noexcept;
+    [[nodiscard]] Status open(Endpoint, std::shared_ptr<Datagram>&, const std::atomic<Status>&,
+                              bool wait_for_slot = true) noexcept;
     [[nodiscard]] Deadline drive(Deadline) noexcept;
     void cancel() noexcept;
     void stop(Status) noexcept;

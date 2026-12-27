@@ -93,6 +93,10 @@ struct Datagram::Impl {
         rx_messages{}, rx_bytes{}, rx_peak{}, tx_messages{}, tx_bytes{}, tx_peak{};
     void (*wake)(void*) noexcept{};
     void* context{};
+    // Immutable wake copy used only while a resolver holds parent admission.
+    // Ordinary retained handles use the mutex-protected detachable pair above.
+    void (*admitted_wake)(void*) noexcept{};
+    void* admitted_context{};
     void fail(Status cause) noexcept {
         auto expected = Status::ok;
         (void)terminal.compare_exchange_strong(expected, cause);
@@ -190,12 +194,15 @@ Status Datagrams::initialize(const ConfigView& config, PacketPolicy& policy, voi
     } catch (const std::bad_alloc&) { return Status::exhausted; }
     catch (...) { return Status::system_error; }
 }
-Status Datagrams::open(Endpoint destination, std::shared_ptr<Datagram>& out, const std::atomic<Status>& interrupted) noexcept {
+Status Datagrams::open(Endpoint destination, std::shared_ptr<Datagram>& out, const std::atomic<Status>& interrupted,
+                       bool wait_for_slot) noexcept {
     out.reset();
     if (!impl_) return Status::closed;
     try {
         platform::Lock lock;
-        const auto locked = platform::Lock::acquire(impl_->mutex, lock);
+        const auto locked = wait_for_slot ? platform::Lock::acquire(impl_->mutex, lock) :
+                                           platform::Lock::try_acquire(impl_->mutex, lock);
+        if (!wait_for_slot && locked == Status::exhausted) return Status::contended;
         if (locked != Status::ok) return locked;
         if (interrupted.load() != Status::ok) return interrupted.load();
         if (impl_->stopped) return Status::closed;
@@ -212,6 +219,7 @@ Status Datagrams::open(Endpoint destination, std::shared_ptr<Datagram>& out, con
         state->destination = destination;
         state->limit = datagram_payload_limit(destination.address.family, impl_->config.mtu);
         state->policy = impl_->policy; state->wake = impl_->wake; state->context = impl_->context;
+        state->admitted_wake = impl_->wake; state->admitted_context = impl_->context;
         state->budgets = &impl_->budgets;
         auto flow = std::make_shared<Datagram>(std::move(state));
         *slot = flow; out = std::move(flow); impl_->wake(impl_->context); return Status::ok;
@@ -219,11 +227,14 @@ Status Datagrams::open(Endpoint destination, std::shared_ptr<Datagram>& out, con
     catch (...) { return Status::system_error; }
 }
 Status Datagram::opened() noexcept {
+    return opened({infinity});
+}
+Status Datagram::opened(Deadline deadline) noexcept {
     for (;;) {
         const auto cause = impl_->terminal.load();
         if (cause != Status::ok) return cause;
         if (impl_->opening.load() == Status::ok) return Status::ok;
-        const auto result = impl_->ready_event.wait({infinity}, impl_->token);
+        const auto result = impl_->ready_event.wait(deadline, impl_->token);
         if (result != Status::ok) return impl_->terminal.load() == Status::ok ? result : impl_->terminal.load();
     }
 }
@@ -306,6 +317,12 @@ Status Datagram::cancel() noexcept {
     const auto result = platform::Lock::acquire(impl_->mutex, lock);
     if (result == Status::ok) impl_->kick();
     return result;
+}
+void Datagram::abandon() noexcept {
+    impl_->fail(Status::cancelled);
+    if (impl_->admitted_wake) impl_->admitted_wake(impl_->admitted_context);
+    // Parent admission pins the immutable wake context through this request,
+    // independently of the owner's queue lock and detachable callback pair.
 }
 Deadline Datagrams::drive(Deadline now) noexcept {
     Deadline next{infinity};

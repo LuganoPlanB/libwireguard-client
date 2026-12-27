@@ -39,5 +39,22 @@ int main(void) {
         if (wgc_udp_cancel(NULL) != WGC_INVALID) return 7;
         wgc_udp_release(NULL);
     }
+    {
+        wgc_error (*resolve)(wgc_tunnel *, const char *, size_t, uint32_t,
+                             wgc_address *, size_t, size_t *, uint64_t) = wgc_resolve;
+        wgc_address answer, before;
+        size_t count = 99;
+        memset(&answer, 0xa5, sizeof answer); before = answer;
+        if (resolve(NULL, "literal.example", 15, WGC_IPV4, &answer, 1, &count, 0) != WGC_INVALID ||
+            count != 0 || memcmp(&answer, &before, sizeof answer) != 0) return 8;
+    }
+    {
+        wgc_stream *stream = (wgc_stream *)(uintptr_t)1;
+        wgc_error (*dial_name)(wgc_tunnel *, const char *, size_t, uint32_t, uint16_t, uint64_t, wgc_stream **) = wgc_dial_hostname;
+        const char *name = "clear";
+        size_t length = 99;
+        if (dial_name(NULL, "literal.example", 15, WGC_IPV4, 443, 0, &stream) != WGC_INVALID || stream) return 9;
+        if (wgc_stream_server_name(NULL, &name, &length) != WGC_INVALID || name || length) return 10;
+    }
     return 0;
 }

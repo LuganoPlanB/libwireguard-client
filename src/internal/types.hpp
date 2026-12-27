@@ -11,7 +11,7 @@ enum class Status {
     buffer_too_small, system_error,
     invalid_datagram, // receive consumed/dropped a malformed outer frame
     contended, // nonwaiting internal queue inspection; never means empty
-    busy, unsupported, reset
+    busy, unsupported, reset, dns_failure
 };
 enum class AddressFamily : std::uint8_t { ipv4, ipv6 };
 // Network-order octets; IPv4 occupies the first four, remaining octets are zero.

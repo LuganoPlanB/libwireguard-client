@@ -28,8 +28,11 @@ public:
     [[nodiscard]] Status dial(FlowKind, Endpoint, Deadline, FlowId& out) noexcept;
     [[nodiscard]] Status dial_stream(Endpoint, Deadline, std::shared_ptr<Stream>&) noexcept;
     // Success admits one facade call through publication, like dial_stream.
-    [[nodiscard]] Status open_datagram(Endpoint, std::shared_ptr<Datagram>&) noexcept;
+    [[nodiscard]] Status open_datagram(Endpoint, std::shared_ptr<Datagram>&, bool wait_for_slot = true) noexcept;
     [[nodiscard]] Status datagram_stats(DatagramQueueStats&) noexcept;
+    // Caller holds begin_call through result publication; snapshot is pinned.
+    [[nodiscard]] Status resolve_addresses(std::string_view, AddressFamily, Deadline,
+                                           std::span<Address>, std::size_t&) noexcept;
     // C facade admission. Successful dial_stream also admits one call; its
     // caller must end_call after publishing the final result/output.
     [[nodiscard]] Status begin_call() noexcept;
