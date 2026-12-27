@@ -53,13 +53,16 @@ All vendor compiler definitions/includes remain private. Linux primitives use
 the existing backend factory; every owned source/header is registered with the
 portability checks. The standalone `tests/platform` suite remains the full
 portable/runtime regression lane. Dependency objects are not yet a distributable
-SDK; the public ABI and relocatable installation follow later.
+SDK; the initial public types/error-name ABI is in `include/wireguard_client.h`.
+Transport exports and relocatable installation follow later.
 
 ## Static archive and namespace
 
 The `wireguard-client` STATIC target produces `libwireguard-client.a`, containing
-exactly three distinct relocatable ELF members: `vendor.o`, `clock.o`, and
-`runtime.cpp.o`. GNU `ld -r --whole-archive` absorbs every object in the locked
+seven distinct relocatable ELF members: `vendor.o`, `clock.o`, `runtime.cpp.o`,
+`api.cpp.o`, `api_operation.cpp.o`, `config.cpp.o` and `config_backend.cpp.o`.
+The API/config objects implement the error-name and validation queries documented in
+`docs/api.md`. GNU `ld -r --whole-archive` absorbs every object in the locked
 sodium archive together with the explicit noisetun/lwIP objects. This retains
 upstream implementation/CPU dispatch and resolves local basename collisions
 before creating the archive. There are no nested archives and no C++ standard
@@ -72,7 +75,15 @@ and its separate C++ clock implementation. Undefined system services keep their
 original names. Generated `private-deps/bundle/vendor_prefix.h` must precede
 upstream headers in future C vendor bridges; keep its include path private.
 The namespace is reserved to the library. Private clock C bridge functions and
-the C/C++ probe declarations are not the future installed/public API.
+the C/C++ probe declarations are not the public API.
+
+For Clang ELF ASan, preserve only the exact common eight-byte compiler guard
+`___asan_globals_registered` after verifying its registration-runtime import.
+Vendor and ordinary objects share one final `asan_globals` section; privatizing
+the per-image guard registers that section twice and aborts before main.
+No vendor global is exempted. The instrumented closure regression checks the
+mapping, one final guard, and real C entry/validation execution with all sanitizer
+checks enabled. Ordinary builds also check that no such guard was privatized.
 
 Both C17 and C++20 consumers link the explicit archive path with the C++ driver
 and `-pthread`. Whole-archive tests prove every object resolves; their linker

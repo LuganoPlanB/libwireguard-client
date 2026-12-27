@@ -22,7 +22,22 @@ foreach(line IN LISTS lines)
   if(NOT line MATCHES "^([A-Za-z_][A-Za-z0-9_]*) [A-Za-z] ")
     message(FATAL_ERROR "Unsupported vendor global spelling: ${line}")
   endif()
-  list(APPEND names "${CMAKE_MATCH_1}")
+  set(name "${CMAKE_MATCH_1}")
+  if(name STREQUAL "___asan_globals_registered")
+    # Clang's ELF ASan constructors share one registration guard for the entire
+    # final image/asan_globals section, including first-party objects. Renaming
+    # it registers that section twice. This exact common 8-byte guard is compiler
+    # metadata, not a vendor global; reject an unexpected identity or ABI.
+    execute_process(COMMAND "${NM}" -u "${OUTPUT}/vendor.raw.o"
+      RESULT_VARIABLE instrumentation_result OUTPUT_VARIABLE instrumentation_imports)
+    if(NOT line STREQUAL "___asan_globals_registered C 8 8" OR
+       NOT instrumentation_result EQUAL 0 OR
+       NOT instrumentation_imports MATCHES "[ \t]U[ \t]+__asan_register_elf_globals([\r\n]|$)")
+      message(FATAL_ERROR "Unexpected ASan registration guard/interface: ${line}")
+    endif()
+    continue()
+  endif()
+  list(APPEND names "${name}")
 endforeach()
 list(REMOVE_DUPLICATES names)
 list(SORT names)

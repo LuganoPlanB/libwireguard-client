@@ -1,0 +1,278 @@
+# C ownership and operation contract
+
+The self-contained `include/wireguard_client.h` compiles as C17 and C++20.
+`wgc_error_name` and `wgc_config_validate` are implemented and exported. The former returns a
+static ASCII error name through a borrowed pointer; callers never free it.
+An unknown error clears that output and returns `WGC_INVALID`.
+The latter validates a bounded owned configuration copy, wipes it and returns;
+it creates no tunnel and makes no readiness or destination-policy claim.
+The transport operations below are a specification, compiled as C and C++
+without linking. They are added to the public header only when implemented;
+there are no success stubs. Linux x86_64 is the only supported client target.
+The TCP, DNS and engine release gates in `dependencies.md` remain blocking.
+
+## Values and failure results
+
+`wgc_error` is an int32 value: 0 ok, 1 invalid argument, 2 busy (process tunnel
+slot or same-direction operation occupied), 3 policy denied, 4 unsupported,
+5 timeout, 6 canceled, 7 closed/orderly stream EOF, 8 peer reset, 9 DNS failure,
+10 too large/short datagram or answer buffer, 11 resource exhaustion, and
+12 internal failure. These values never contain errno, vendor or exception
+codes. Errors never select a host connection or host resolver.
+
+Address octets are in network order; all other numeric fields are host order.
+Only library families 4 and 6 exist. IPv4 tail octets and endpoint reserved
+fields must be zero. These structs are in-process ABI values, never wire
+encodings; padding and pointer values must never be serialized. Buffers use
+`size_t` for local memory only, with checked conversions before narrower stack
+or packet sizes. No OS descriptors, vendor objects, STL types or allocators
+cross the ABI. Config size/version must equal `sizeof(wgc_config)` and
+`WGC_ABI_VERSION`; status callers supply the corresponding size/version.
+Unknown sizes/versions return unsupported. No prefix policy or omitted family
+ever enables direct access. Key/address/prefix storage is copied during open;
+the caller may wipe/reuse it after return. Keys are binary, never strings.
+There are no executable hooks, hostnames for bootstrap, or custom transports.
+
+All valid fixed-layout output locations are reset before validation or resource
+acquisition: handles NULL, byte/answer counts zero, endpoint payloads zero.
+For `wgc_status`, the caller must first provide at least a readable/writable
+size/version header (eight bytes); size truthfully describes writable storage.
+The implementation validates that header and claimed size before touching any
+payload. A short size, unknown layout size or unknown version returns unsupported
+with the entire supplied storage unchanged. It never writes beyond the claimed
+size or attempts to reset an unknown layout. Only after recognizing the exact
+supported size/version does it clear the status payload, preserving size/version,
+before validating the handle or doing work. Error results never expose a
+partial handle. Byte buffers stay unchanged on failure. Output locations must
+not overlap each other or any input/buffer. Null with nonzero length is invalid.
+The caller supplies readable/writable live storage for each claimed range.
+
+Stream writes may succeed with fewer bytes accepted; ownership of that prefix
+has transferred to the library. A caller retries only the remainder. Reads
+and writes complete at their first positive transfer; they never report an
+error after transferring bytes in that call. A timeout/cancel before transfer
+has zero count; cancellation is checked before committing the transfer. Reads
+return available bytes; EOF returns closed with zero bytes after buffered data
+is drained. A zero-length read/write is invalid. Success reports a positive
+count. UDP sends are atomic including valid zero-length inner datagrams; short
+receive buffers consume/drop the whole datagram and return too large with
+the required byte count and cleared source, the sole exception to zero failure
+counts. They never deliver a truncated datagram. Inner zero-length messages
+are distinct from the private outer transport, which carries nonempty frames.
+UDP receive permits zero capacity and a NULL buffer for an empty message;
+a nonempty message then follows the same too-large rule.
+Resolve is synchronous, returns A/AAAA addresses without ports in caller
+storage, and has no partial result on failure. Too small an answer capacity
+returns too large and zero count. Capacity zero is invalid. Results require
+destination policy checks again at dial/send; an answer grants no permission.
+
+## Deferred signatures (compile-only specification)
+
+Timeouts are relative unsigned monotonic nanoseconds measured from call entry.
+Zero checks ready state once and never waits; UINT64_MAX is the largest finite
+duration, with checked saturating conversion to the private absolute deadline.
+Wall-clock changes never reset or extend waits. Cancellation takes precedence
+over readiness, and readiness over timeout at the observation point. Deadlines
+bound waiting; they do not imply successful delivery to a peer. Concurrent
+close/cancel wakes pending calls. Calls admitted before close settle before it
+returns. No callbacks into application code occur.
+
+```c
+#include "wireguard_client.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+wgc_error wgc_open(const wgc_config *config, wgc_tunnel **out);
+wgc_error wgc_close(wgc_tunnel *tunnel);
+void wgc_release(wgc_tunnel *tunnel);
+wgc_error wgc_cancel(wgc_tunnel *tunnel);
+wgc_error wgc_status(wgc_tunnel *tunnel, wgc_tunnel_status *out);
+wgc_error wgc_resolve(wgc_tunnel *tunnel, const char *name, size_t name_size,
+                      uint32_t family, wgc_address *answers, size_t capacity,
+                      size_t *count, uint64_t timeout_ns);
+wgc_error wgc_dial(wgc_tunnel *tunnel, const wgc_endpoint *destination,
+                   uint64_t timeout_ns, wgc_stream **out);
+wgc_error wgc_read(wgc_stream *stream, void *buffer, size_t capacity,
+                   size_t *count, uint64_t timeout_ns);
+wgc_error wgc_write(wgc_stream *stream, const void *buffer, size_t size,
+                    size_t *count, uint64_t timeout_ns);
+wgc_error wgc_shutdown_write(wgc_stream *stream, uint64_t timeout_ns);
+wgc_error wgc_stream_cancel(wgc_stream *stream);
+void wgc_stream_release(wgc_stream *stream);
+wgc_error wgc_udp_open(wgc_tunnel *tunnel, const wgc_endpoint *destination,
+                       wgc_datagram **out);
+wgc_error wgc_udp_send(wgc_datagram *flow, const void *buffer, size_t size,
+                       uint64_t timeout_ns);
+wgc_error wgc_udp_recv(wgc_datagram *flow, void *buffer, size_t capacity,
+                       size_t *count, wgc_endpoint *source, uint64_t timeout_ns);
+wgc_error wgc_udp_cancel(wgc_datagram *flow);
+void wgc_udp_release(wgc_datagram *flow);
+#ifdef __cplusplus
+}
+#endif
+```
+
+Open reserves the sole live tunnel slot only for a fully validated configuration
+and publishes a handle only after complete startup. Close shuts admission,
+cancels outstanding calls, joins workers and releases transport resources;
+it is idempotent on a live closed handle and returns the terminal cleanup error
+if any. That error cannot justify fallback. Status remains available until
+release. Closed tunnel references can coexist with a new live tunnel but cannot
+reach it. Flow handles retain their parent internally until flow release.
+Tunnel close invalidates their operations and wakes waiters; their storage
+remains valid until their own release. Flow cancel is sticky and aborts both
+directions, wakes waiters and prevents new operations. Tunnel cancel requests
+sticky cancellation of all pending/new work; explicit close completes cleanup.
+Shutdown-write orders FIN after accepted bytes and preserves stream reads;
+it is idempotent after success. A timeout does not retract already accepted
+bytes. Each UDP flow has one immutable checked remote tuple and one ephemeral
+inner port; it accepts replies only from that tuple. It is not a listener.
+Send uses that tuple and always enforces the inner policy.
+
+Each successful open/dial/udp_open gives exactly one caller-owned reference.
+There is no public retain operation: share a borrowed pointer only while its
+owner guarantees lifetime. One reader and one writer per flow may overlap;
+second same-direction calls return busy. Resolve/status calls may overlap;
+control close is serialized. Cancel may race use, but release never races any
+use, close, cancel or another release. After workers/callers settle, release
+destroys exactly that reference and is nonthrowing. NULL release is harmless;
+other NULL handles return invalid. Release performs final close/abort if needed,
+but explicit close reports observable cleanup errors. Never reuse a released
+pointer, even to close again. No allocation is freed by a foreign allocator.
+
+## Ownership example (also compiled, never executed yet)
+
+The caller owns config storage, both returned references, and the payload.
+Write may accept only a prefix even when successful. The stream retains the
+tunnel until released; this example explicitly releases it first.
+
+```c
+wgc_error ownership_example(const wgc_config *config,
+                            const wgc_endpoint *destination,
+                            const uint8_t *payload, size_t size) {
+    wgc_tunnel *tunnel = NULL;
+    wgc_stream *stream = NULL;
+    size_t accepted = 0;
+    wgc_error result = wgc_open(config, &tunnel);
+    if (result != WGC_OK) return result; /* tunnel remains NULL */
+    result = wgc_dial(tunnel, destination, UINT64_C(1000000000), &stream);
+    if (result == WGC_OK) {
+        while (accepted < size) {
+            size_t count = 0;
+            result = wgc_write(stream, payload + accepted, size - accepted,
+                               &count, UINT64_C(1000000000));
+            if (result != WGC_OK) break; /* earlier prefixes stay accepted */
+            accepted += count;
+        }
+        if (result == WGC_OK)
+            result = wgc_shutdown_write(stream, UINT64_C(1000000000));
+        wgc_stream_release(stream); /* no other use remains */
+    }
+    {
+        wgc_error cleanup = wgc_close(tunnel);
+        if (result == WGC_OK) result = cleanup;
+    }
+    wgc_release(tunnel);
+    return result;
+}
+```
+
+Swift/JNI adapters own these same references outside the core and copy their
+managed buffers when required. They must coordinate release with active calls;
+no UI thread or global process hooks are required. Future platform qualification
+is described in `porting.md`; native peer/leak evidence is still required.
+
+## C++ failure containment
+
+The real C entry calls the private `boundary::call` guard around its separately
+linked operation. `std::bad_alloc` (including derived allocation failures)
+becomes resource exhaustion; every other unexpected exception becomes internal
+failure. The guard clears valid output locations before the operation and on
+every error, including explicit routine errors after partial output. No exception
+text, secret data or native error value enters diagnostics. Versioned output
+headers must be validated before supplying a payload reset to the guard.
+
+The private callback guard returns an integration-supplied integer error and
+signals the owner with the same mapped cause. The worker guard signals that
+owner before returning normally to the runtime thread trampoline. Failure sinks
+must be nonthrowing: atomically latch the first cause, stop admitting affected
+work, request cancellation and wake waiters. They must retain callback contexts
+until workers have joined. Guards borrow callables by reference and acquire no
+resources themselves; all fallible acquisition belongs inside the operation.
+Release, output cleanup and destructors remain nonthrowing; explicit close is
+the future observable cleanup-error path. None of these failures opens a host
+connection or invokes host name resolution.
+
+The C17 fault harness links the exact production API object against a private
+operation double; the shipped archive links only the real operation. It injects
+allocation, standard and non-standard exceptions before each of three resource
+acquisitions and after an ownership move, and also checks explicit error returns.
+Callback/worker doubles run on actual Linux runtime threads, using a poll
+observer to establish a blocked waiter before each fault. They verify the mapped
+cause, exact cleanup counts, live callback context through join, cancellation
+completion, rejection after failure, and cleanup when the test aborts while work
+is held. Test-only linker guards reject socket/resolver/direct-syscall calls and
+have an independent positive interception control. Symbol checks verify the real
+C export and exclude doubles/hooks from the archive. This is bounded API/link
+evidence, not syscall confinement or real vendor callback qualification. Repeat
+these failure cases on each actual adapter callback/acquisition as it lands;
+this step publishes no tunnel, flow, resolver or worker API.
+
+## Validation and owned configuration
+
+`wgc_config_validate` accepts only the exact size/version in the header. The
+caller provides at least eight readable header bytes; size must truthfully
+describe the storage. The validator copies that header before reading fields.
+Short/unknown layouts and extensions (including executable hooks) return
+unsupported without reading their payload. No hook or transport callback exists
+in the supported layout. Nulls, malformed fields and backend-invalid keys return
+invalid; allocation exhaustion returns resource and unexpected exceptions return
+internal. Every failure publishes no snapshot or handle.
+
+Keys are exactly 32 binary bytes, with nonzero private and peer keys. An optional
+PSK is either NULL/zero length or a nonzero 32-byte value; conflicting lengths
+and pointers fail before reading key bytes. The local-address array has one or
+two entries, at most one per family; allowed prefixes have 1–256 entries. Counts
+are checked before dereferencing or size arithmetic. All snapshot storage is
+fixed and limited to 8192 bytes, including normalized CIDRs; one checked heap
+allocation owns it. IPv4 prefixes are 0–32 and IPv6 prefixes 0–128. Prefix host
+bits are cleared. Every prefix and resolver family needs a configured local
+source. Omitted family/prefixes cannot imply direct access. Prefix overlaps and
+duplicates are permitted; destination and resolver policy admission follows the
+separate routing-policy milestone.
+
+All address fields are binary numeric values, with zero IPv4 tail bytes. Mapped
+and scope-dependent link-local IPv6 are rejected. Local, peer and resolver
+addresses also reject unspecified, multicast and IPv4 class-E values.
+Inner local/resolver loopback addresses are rejected; the outer
+peer may be loopback for explicitly provisioned local testing. The peer and
+optional resolver require nonzero host-order ports and zero reserved fields.
+There is no hostname parser or DNS bootstrap. MTU is explicitly 576–1420, and
+at least 1280 when an IPv6 local source is configured. This conservative initial
+ceiling leaves room for outer headers; a later MTU milestone may refine it.
+Keepalive is 0–65535 seconds, with zero disabled. IPv6-shaped configuration can
+be validated now; actual IPv6 transport support retains its later native gates.
+
+The private factory returns an immutable, noncopyable and nonmovable snapshot.
+Its borrowed `ConfigView` contains spans into owned keys/addresses/prefixes,
+not copies of secret arrays or caller pointers. Consumers keep that snapshot
+alive through their work. The snapshot fixes internal queue limits at 256
+packets and 1MiB; later queue admission must enforce both. Inputs may be wiped or
+changed after the call. Caller-owned keys are never wiped by the library.
+Library-owned initial key storage, moved-from storage, failed candidates,
+successful snapshots and backend temporaries use upstream `sodium_memzero` on
+every exit; secret storage cannot be copied through its C++ interface. No key or
+derived value is retained in diagnostics, strings or test logs.
+
+The isolated validation adapter uses the exact locked libsodium ref10
+implementation table and upstream types. At this pin that table is initialized
+statically and never mutated. It preserves the normal backend's return and
+zero-result checks through library code; it copies or changes no crypto code.
+It avoids `sodium_init`, entropy and mutable dispatch during pure validation.
+The ordinary production engine must still initialize sodium and use its normal
+dispatch later. This dependency-internal coupling is private and fails to build
+if its interface disappears. A lock upgrade requires review of table immutability,
+primitive purity, upstream interfaces, failure/zero-result handling and temporary
+wiping, followed by parity tests against the initialized public backend. Parity
+runs in a separate process from host-operation counters. All existing dependency
+security and release blocks remain in effect.
