@@ -3,8 +3,8 @@
 Linux x86_64 is the only client target. Implemented pieces include the C error
 and configuration utilities, owned configuration snapshot, exception guards and
 runtime primitives. Transport facades remain private design contracts. The
-standalone `tests/platform` project compiles all thirteen portable private headers
-in `src/internal` and `src/config.hpp` independently as the first and only project
+standalone `tests/platform` project compiles all fourteen portable private headers
+in `src/internal`, `src/config.hpp` and `src/packet_validation.hpp` independently as the first and only project
 include under strict C++20. `internal/config.hpp` and `config.hpp` have distinct
 consumers for their borrowed-view and owned-snapshot interfaces. `runtime.hpp`
 declares the portable runtime, exercised by the isolated in-memory backend and
@@ -46,7 +46,9 @@ flowchart TD
 ```
 
 The header include graph is acyclic: `types` is the private C++ value leaf;
-`internal/config`, `policy`, `packet` and `runtime` depend on it. `src/config.hpp`
+`internal/config`, `packet` and `runtime` depend on it; `policy` includes
+`internal/config` for the borrowed snapshot view. `packet_validation.hpp` also
+includes only `internal/config` and standard value headers. `src/config.hpp`
 adds the owned snapshot over `internal/config.hpp` and the public C value types.
 The portable API guards, operation seam and config-backend interface also use
 the public C value types without exposing vendor storage. `engine` and `owner`
@@ -383,11 +385,11 @@ ctest --test-dir /absolute/scratch/platform-debug --output-on-failure \
 ```
 
 Repeat with Release and a separate build directory, and with Clang where
-available. Thirteen independent include consumers, one value/ownership test,
+available. Fourteen independent include consumers, one value/ownership test,
 six shared and twelve fake runtime cases, a positive network guard check and a fake
 archive import check remain registered. Three actual source/command/object
-boundary checks plus three API/config common-object import checks and 27 fixture
-cases bring the portability suite to 67 tests. They establish
+boundary checks plus five API/config/policy/packet-validation common-object import checks and 27 fixture
+cases bring the portability suite to 70 tests. They establish
 interface isolation, in-memory runtime behavior and build boundary enforcement;
 they do not execute the declared tunnel, stack, packet, engine or a native UDP
 implementation. Run this accumulated portability suite after each later change.
@@ -478,13 +480,13 @@ a handler. These native tests establish primitive lifetime isolation, not a
 library UDP transport or an egress guarantee. The native imports probe remains
 separate from application socket/signal calls in the shutdown harness.
 
-All 16 native checks run alongside the 67 accumulated portability checks,
-for 83 standalone tests in total.
+All 16 native checks run alongside the 70 accumulated portability checks,
+including both pure policy objects' import checks, for 86 standalone tests in total.
 The standalone project also configures/builds with `BUILD_TESTING=OFF`:
 source registration remains complete while fake backends, native runtime test
 harnesses and their wrappers are absent from its compile graph and output
-artifacts. The thirteen isolated header consumers, value consumer, common probe
-and three common API/config objects remain compiled: 18 units in this OFF lane.
+artifacts. The fourteen isolated header consumers, value consumer, common probe
+and five common API/config/policy/packet-validation objects remain compiled: 21 units in this OFF lane.
 
 ## Private lwIP clock adapter
 
@@ -504,3 +506,78 @@ It injects clock failures at initialization and during use, checks sticky status
 duplicate initialization, repeated stop and restart, then exercises dependency
 init/cleanup. Its linker clock wrapper is test-only. See `cmake/README.md` for
 the offline build recipe and single-archive, symbol-isolation and consumer audits.
+
+## Pure inner policy
+
+`src/policy.cpp` consumes only the portable snapshot view and value headers.
+Its network-order CIDR checks, local-source admission and bounded engine
+AllowedIPs output use no runtime or vendor service. `internal/policy.hpp` remains
+one of the independently compiled private interfaces. The top-level `policy`
+CTest label exercises the address decision table, owned normalized snapshots,
+resolver denial and parity with the locked engine's actual IPv4/IPv6 trie through
+a test-only C bridge. It opens no sockets. Common-object import checks apply in
+both the standalone and top-level builds; production OFF still compiles and
+archives policy while excluding the tests and bridge. Native packet, flow,
+engine lifecycle and future-platform qualification gates remain required.
+
+Route admission is invariant under host-bit normalization. IPv6 prefixes wholly
+inside mapped `::ffff:0:0/96` or scope-dependent `fe80::/10` are rejected;
+broader prefixes such as `fe80::/9` and `::/0` are admitted even if their supplied
+representative has mapped/link-local bits. Concrete addresses remain subject
+to the full unicast checks, so those broader routes never admit mapped or
+link-local destinations or local sources.
+
+## Checked IP envelopes and flow admission
+
+`src/packet_validation.*` is a portable value-only boundary, with independent
+header isolation and object-import checks. `PacketPolicy` borrows the immutable
+snapshot and has 256 fixed admission slots, with no heap allocation or packet
+buffer retention. Only the stack owner registers, retires and validates flows;
+engine workers first queue owned authenticated packets. Registration checks an
+exact configured local source, nonzero ports, one family and a permitted remote.
+IDs increase without reuse; exhaustion fails closed. Registration alone never
+permits incoming traffic: a matching validated outbound packet is required.
+Retirement clears both directions' quotation signatures before a slot is reused.
+TCP's first outbound packet must be SYN without ACK/FIN/RST; bare inbound SYN
+is always denied. The stack remains responsible for TCP sequence/window state,
+checksums, retransmission, connection completion and generation-safe PCB lifetime.
+
+Every envelope has a known version, exact stated IP length, bounded headers and
+size no greater than the snapshot MTU. TX needs exact local source and allowed
+remote destination; authenticated RX reverses those checks. Only complete TCP,
+UDP and related ICMP errors are admitted. IPv4 options, reserved fragmentation
+flags, MF and nonzero fragment offsets are rejected (DF is allowed). IPv6 has a
+fixed 40-byte header: all extension/fragment chains and jumbograms are rejected.
+UDP length must equal the complete IP payload, including the valid empty inner
+datagram; IPv6 requires a nonzero UDP checksum field. TCP data offset and every
+option length must fit its payload. Reserved/NS flags, urgent data, contradictory
+SYN/FIN/RST flags and SYN payloads are unsupported. Full checksum verification
+belongs to the real stack, not this structural admission layer.
+
+Supported errors are ICMPv4 destination unreachable (type 3, codes 0–15), time
+exceeded (11, 0–1) and parameter problem (12, 0–2); ICMPv6 destination unreachable
+(1, 0–6), packet too big (2, 0), time exceeded (3, 0–1) and parameter problem
+(4, 0–2). The outer error still passes address policy. Its quote must contain a
+same-family supported IP header and at least eight TCP/UDP bytes, identify a live
+flow in the opposite direction, and match the declared length and first eight
+transport bytes of that direction's most recently validated packet. Truncated
+quotes are allowed after those bytes; nested errors, extensions, unmatched
+signatures and retired flows are rejected. Outbound errors additionally target
+that flow's remote address. Other ICMP messages (including echo, redirects and
+neighbor discovery) are unsupported. No errors are synthesized here.
+
+Signature matching identifies metadata, not packet freshness or payload identity.
+Distinct packets with the same tuple, declared length and first eight transport
+bytes are indistinguishable; an older quotation with identical metadata may pass.
+Flow retirement clears metadata, and a reopened tuple permits no RX before new TX.
+WireGuard replay checks and TCP sequence/checksum validation remain in their
+respective layers; UDP tuple permission does not prove message freshness.
+
+Only saturating counters for admitted packets and sanitized drop reasons are
+retained; no address, payload or key enters a diagnostic. Tests exercise both
+families/directions, valid and malformed headers, MTU edges, flow registration,
+unsolicited opens, related errors and 32,000 deterministic mutated-length checks
+against exact-sized buffers, including the Clang ASan/UBSan lane. These are local
+synthetic checks, not a tunnel, peer, flow-delivery or leak guarantee. Actual
+owner/engine wiring, protocol enablement and all dependency release gates remain
+required by later milestones.

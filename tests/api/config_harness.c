@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
         case 65: f.config.allowed_prefix_count = 256; for (int i = 1; i < 256; ++i) f.routes[i] = f.routes[0]; expected = WGC_OK; break;
         case 66: config_fixture_ipv6(&f); memset(f.local[0].octets, 0, 16); f.local[0].octets[10] = 255; f.local[0].octets[11] = 255; break;
         case 67: f.routes[0].length = 0; expected = WGC_OK; break;
-        case 68: f.routes[0].length = 32; expected = WGC_OK; break;
+        case 68: f.routes[0].length = 32; expected = WGC_DENIED; break;
         case 69: f.config.peer.address.octets[0] = 224; break;
         case 70: input = (const wgc_config *)short_header; expected = WGC_UNSUPPORTED; break;
         case 71: extension.config = f.config; extension.config.size = sizeof(extension); extension.hook = synthetic_hook; input = &extension.config; expected = WGC_UNSUPPORTED; break;
@@ -115,7 +115,7 @@ int main(int argc, char **argv) {
         case 81: f.config.peer.address.family = WGC_IPV6; memset(f.config.peer.address.octets, 0, 16); break;
         case 82: f.config.peer.address.family = WGC_IPV6; f.config.peer.address.octets[0] = 255; break;
         case 83: config_fixture_ipv6(&f); f.routes[0].length = 0; expected = WGC_OK; break;
-        case 84: config_fixture_ipv6(&f); f.routes[0].length = 128; expected = WGC_OK; break;
+        case 84: config_fixture_ipv6(&f); f.routes[0].length = 128; expected = WGC_DENIED; break;
         case 85: f.local[1] = f.local[0]; config_fixture_ipv6(&f); f.routes[1].address = f.local[1]; f.routes[1].length = 32; f.config.local_address_count = 2; f.config.allowed_prefix_count = 2; expected = WGC_OK; break;
         case 86: f.routes[0].length = UINT32_MAX; break;
         case 87: f.config.mtu = UINT32_MAX; break;

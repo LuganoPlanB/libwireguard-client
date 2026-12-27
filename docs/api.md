@@ -5,7 +5,8 @@ The self-contained `include/wireguard_client.h` compiles as C17 and C++20.
 static ASCII error name through a borrowed pointer; callers never free it.
 An unknown error clears that output and returns `WGC_INVALID`.
 The latter validates a bounded owned configuration copy, wipes it and returns;
-it creates no tunnel and makes no readiness or destination-policy claim.
+it creates no tunnel and makes no readiness claim. A configured resolver must
+pass the same inner destination policy used for future flows.
 The transport operations below are a specification, compiled as C and C++
 without linking. They are added to the public header only when implemented;
 there are no success stubs. Linux x86_64 is the only supported client target.
@@ -238,11 +239,14 @@ fixed and limited to 8192 bytes, including normalized CIDRs; one checked heap
 allocation owns it. IPv4 prefixes are 0–32 and IPv6 prefixes 0–128. Prefix host
 bits are cleared. Every prefix and resolver family needs a configured local
 source. Omitted family/prefixes cannot imply direct access. Prefix overlaps and
-duplicates are permitted; destination and resolver policy admission follows the
-separate routing-policy milestone.
+duplicates are permitted. A well-formed resolver outside those routes returns
+policy denied before a snapshot is published; its family must have a local source.
 
 All address fields are binary numeric values, with zero IPv4 tail bytes. Mapped
-and scope-dependent link-local IPv6 are rejected. Local, peer and resolver
+and scope-dependent link-local IPv6 concrete addresses are rejected. Route
+prefixes are checked independently of host bits: reject prefixes wholly inside
+`::ffff:0:0/96` or `fe80::/10`, while broader prefixes (including /0) are allowed
+in either raw or normalized form. Local, peer and resolver
 addresses also reject unspecified, multicast and IPv4 class-E values.
 Inner local/resolver loopback addresses are rejected; the outer
 peer may be loopback for explicitly provisioned local testing. The peer and
@@ -276,3 +280,29 @@ primitive purity, upstream interfaces, failure/zero-result handling and temporar
 wiping, followed by parity tests against the initialized public backend. Parity
 runs in a separate process from host-operation counters. All existing dependency
 security and release blocks remain in effect.
+
+## Inner address policy
+
+The private pure policy consumes the immutable snapshot's network-order values.
+A destination or authenticated remote source needs a configured local source in
+its family and an explicit matching allowed prefix. An exact configured local
+address is required as a transmitted source. Empty routes, omitted families and
+excluded addresses return denied. Resolver validation uses this destination
+rule too; DNS results will need the same check again before flow creation.
+
+Unspecified, loopback, IPv4 0/8, multicast, reserved IPv4 240/4 (including the
+limited broadcast), mapped IPv6, malformed IPv4 tails, unknown families and
+scope-dependent IPv6 link-local addresses are denied even under /0. Routes
+describe remote reachability, not attached subnets: /31 and /127 endpoints
+are allowed unicast, and no directed broadcast is inferred from a route.
+
+`engine_allowed_ips` copies the exact normalized snapshot entries into bounded
+caller-owned adapter storage. It inserts no implicit defaults and preserves
+overlaps and duplicates for the sole peer. The engine's TX destination and RX
+source trie membership agree with the policy for permitted unicast addresses;
+the policy additionally rejects the special addresses above. Host endpoint
+permission remains separate, including explicitly provisioned loopback peers.
+Private packet-envelope checks and bounded flow-permission metadata are also
+implemented. Actual flow creation, owner/engine wiring, protocol enablement and
+engine startup retain their designated implementation gates; internal permissions
+are not exported flow handles.
