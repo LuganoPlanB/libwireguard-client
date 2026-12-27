@@ -41,13 +41,19 @@ there is no wall-clock or host-timer fallback. Concurrent calls or stop are not
 supported. The smoke injects initialization and active clock failures and checks
 sticky error reporting and restart, in addition to normal dependency cleanup.
 
-The explicit object targets select 23 noisetun and 17 lwIP C17 files. They omit
+The explicit object targets select 23 noisetun and 21 lwIP C17 files. They omit
 standard bind, OS TUN, fd cancellation, UAPI, test channels, daemon and fixture
 programs, optional crypto backends and all lwIP application modules. The port
-disables sockets, netconn, ARP, Ethernet, DHCP, multicast discovery, DNS, IPv6,
-fragmentation and forwarding. Numeric IPv4 TCP and connected raw UDP are integrated; the
+disables sockets, netconn, ARP, Ethernet, DHCP, multicast discovery, DNS,
+fragmentation and forwarding. IPv6 uses static assigned unicast addresses;
+autoconfiguration, router solicitation, DAD and MLD are disabled explicitly.
+Numeric IPv4/IPv6 TCP and connected raw UDP are integrated; the
 known TCP advisory and all release blocks in `docs/dependencies.md` still apply.
 The local functional TCP lane does not establish production readiness.
+The explicit `TCP_CALCULATE_EFF_SEND_MSS` setting derives per-family MSS from
+the configured inner netif MTU below the fixed ceiling. Opt-in `mtu` tests use
+the same prebuilt independent peer as `dual-stack`, with a loopback userspace
+size limiter; no host route, MTU, firewall or resolver changes are required.
 
 All vendor compiler definitions/includes remain private. Linux primitives use
 the existing backend factory; every owned source/header is registered with the

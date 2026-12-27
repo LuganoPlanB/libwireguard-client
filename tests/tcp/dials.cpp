@@ -9,7 +9,7 @@ extern "C" {
 #include "lwip/tcp.h"
 }
 static_assert(TCP_QUEUE_OOSEQ == 0);
-static_assert(LWIP_SOCKET == 0 && LWIP_NETCONN == 0 && LWIP_DNS == 0 && LWIP_IPV6 == 0);
+static_assert(LWIP_SOCKET == 0 && LWIP_NETCONN == 0 && LWIP_DNS == 0 && LWIP_IPV6 == 1);
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -235,7 +235,7 @@ void run(std::string_view mode) {
         remote.address.octets[0] = 192;
         require(wgc_dial(handle.value, &remote, 1000000000, &stream) == WGC_DENIED && !stream, "denied destination");
         remote.address.family = WGC_IPV6;
-        require(wgc_dial(handle.value, &remote, 1000000000, &stream) == WGC_UNSUPPORTED && !stream, "IPv6 unsupported");
+        require(wgc_dial(handle.value, &remote, 1000000000, &stream) == WGC_DENIED && !stream, "missing IPv6 family denied");
         remote.address.family = 99;
         require(wgc_dial(handle.value, &remote, 1000000000, &stream) == WGC_INVALID && !stream, "unknown family");
     } else if (mode == "unreachable") {

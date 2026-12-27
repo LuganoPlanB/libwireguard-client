@@ -483,11 +483,11 @@ extern "C" pbuf* __wrap_wgc_private_pbuf_alloc(pbuf_layer layer,u16_t length,pbu
     }
     ++active->failures;return nullptr;
 }
-extern "C" err_t __real_wgc_private_ip4_input(pbuf*,netif*);
-extern "C" err_t __wrap_wgc_private_ip4_input(pbuf* packet,netif* device){
+extern "C" err_t __real_wgc_private_ip_input(pbuf*,netif*);
+extern "C" err_t __wrap_wgc_private_ip_input(pbuf* packet,netif* device){
     trace();++active->input_calls;
     if(device->flags&(NETIF_FLAG_ETHARP|NETIF_FLAG_ETHERNET|NETIF_FLAG_BROADCAST))++active->failures;
-    const auto result=active->fail_input.exchange(false)?static_cast<err_t>(ERR_MEM):__real_wgc_private_ip4_input(packet,device);
+    const auto result=active->fail_input.exchange(false)?static_cast<err_t>(ERR_MEM):__real_wgc_private_ip_input(packet,device);
     active->changed();return static_cast<err_t>(result);
 }
 extern "C" void* __real__Znwm(std::size_t);

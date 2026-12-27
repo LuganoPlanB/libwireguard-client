@@ -119,9 +119,6 @@ Status Tunnel::open(std::unique_ptr<ConfigSnapshot> snapshot) noexcept {
     if (impl_) return Status::invalid_argument;
     if (!snapshot || Owner::on_stack_thread()) return Status::invalid_argument;
     const auto config = snapshot->view();
-    // IPv6 owner integration has a separate milestone. No implicit downgrade.
-    if (config.local_addresses.size() != 1 || config.local_addresses[0].family != AddressFamily::ipv4)
-        return Status::unsupported;
     if (tunnel_slot.test_and_set()) return Status::busy;
     bool claimed = true;
     try {

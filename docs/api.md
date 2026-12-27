@@ -8,8 +8,8 @@ An unknown error clears that output and returns `WGC_INVALID`.
 The validator checks a bounded owned configuration copy, wipes it and returns;
 it creates no tunnel and makes no readiness claim. A configured resolver must
 pass the same inner destination policy used for future flows.
-Numeric IPv4 TCP dial/read/write/shutdown-write/cancel/release are implemented.
-Connected numeric IPv4 UDP open/send/recv/cancel/release are implemented.
+Numeric IPv4/IPv6 TCP dial/read/write/shutdown-write/cancel/release are implemented.
+Connected numeric IPv4/IPv6 UDP open/send/recv/cancel/release are implemented.
 The remaining resolver signature below remains a compile-only specification
 and enters the header with its implementation. Linux x86_64 is
 the only supported client target.
@@ -116,9 +116,10 @@ void wgc_udp_release(wgc_datagram *flow);
 #endif
 ```
 
-Open currently accepts one IPv4 local address; IPv6 or dual-family owner setup
-returns unsupported before acquiring runtime resources. The numeric outer peer
-may use either family. All validated configuration, including keys, is copied
+Open accepts one static local address per configured family, in either order,
+including IPv6 alone. Inner and outer families are independent. An omitted
+inner family is denied for TCP and UDP before stack allocation. The numeric
+outer peer may use either family. All validated configuration, including keys, is copied
 before startup. Owner starts with the transmit gate closed; the checked outer
 UDP bind, configured device and required workers precede opening that gate and
 publishing the handle. A failed open unwinds acquired resources and publishes
@@ -239,9 +240,9 @@ Each immutable remote tuple gets a distinct ephemeral inner port, including
 two flows to the same remote. A successful send copies one complete message
 into that flow's owned queue, without promising peer delivery. Send admission
 checks the configured MTU before copying: IPv4 payload is at most MTU minus
-20 IP and 8 UDP bytes (548–1392 bytes with the current MTU range). IPv6 stays
-unsupported; its future fixed-header limit is MTU minus 48 bytes. Fragmentation
-and DNS remain disabled. The owner uses connected UDP and the packet policy
+20 IP and 8 UDP bytes (548–1392 bytes with the current MTU range). IPv6 uses
+MTU minus 48 bytes. Fragmentation and DNS remain disabled. The owner uses
+connected UDP and the packet policy
 accepts only matching replies after that flow has sent traffic.
 
 Each generation has at most 32 UDP contexts with eight fixed message entries
@@ -295,8 +296,8 @@ transitions without acquiring a stream mutex, including after an expired wait.
 Numeric TCP uses one owner-created/bound PCB per admitted dial. A handle is
 published only after the actual connected callback. Refusal/reset, cancellation,
 close and the original absolute deadline publish NULL. `tcp_err` is treated as
-notification of an already freed PCB. IPv6 returns unsupported; excluded IPv4
-returns denied before any PCB or inner traffic. Host TCP is never attempted.
+notification of an already freed PCB. Omitted families and excluded addresses
+return denied before any PCB or inner traffic. Host TCP is never attempted.
 Dial has one atomic outcome. The connected callback samples the original
 monotonic deadline before marking readiness; a callback observed at or after
 expiry cannot succeed. Timeout may claim a pending dial, while on-time readiness
@@ -418,10 +419,49 @@ Inner local/resolver loopback addresses are rejected; the outer
 peer may be loopback for explicitly provisioned local testing. The peer and
 optional resolver require nonzero host-order ports and zero reserved fields.
 There is no hostname parser or DNS bootstrap. MTU is explicitly 576–1420, and
-at least 1280 when an IPv6 local source is configured. This conservative initial
-ceiling leaves room for outer headers; a later MTU milestone may refine it.
-Keepalive is 0–65535 seconds, with zero disabled. IPv6-shaped configuration can
-be validated now; actual IPv6 transport support retains its later native gates.
+at least 1280 when an IPv6 local source is configured. This is the inner IP
+packet limit, not a discovered outer path MTU; provision it using the rule below.
+Keepalive is 0–65535 seconds, with zero disabled. Static IPv6-only and dual-family
+configurations support numeric TCP/UDP through either outer UDP family.
+Independent leakage and deployment-specific path qualification retain their separate gates.
+
+### Provisioning the inner MTU
+
+For the locked noisetun engine, an inner packet of N bytes becomes
+`32 + 16 * ceil(N / 16)` bytes of UDP payload: 16 transport-header bytes,
+the padded inner packet and a 16-byte authentication tag. Padding adds 0–15
+bytes and is not clamped to the configured MTU. Add 8 bytes of UDP and 20
+bytes of outer IPv4 or 40 bytes of outer IPv6. These are size/layout facts;
+all cryptographic processing remains in the unchanged dependency.
+
+For a known outer **IP** path MTU P and fixed outer IP header H, choose:
+
+```text
+inner MTU <= min(1420, 16 * floor((P - H - 40) / 16))
+```
+
+Budget additional outer headers or encapsulation separately. Do not equate
+an Ethernet frame size with P. For P=1500, IPv4 can carry the supported inner
+maximum 1420 (actual outer size 1484); IPv6 requires inner MTU at most 1408
+(outer size 1488). Inner MTU 1420 over outer IPv6 needs P at least 1504.
+An inner IPv6 packet cannot use MTU below 1280; that requires at least
+1340 outer IPv4 or 1360 outer IPv6 IP bytes. If the provisioned path cannot
+carry that minimum, an inner IPv6 configuration has no supported MTU.
+
+UDP payload maxima are MTU minus 28 for IPv4 and minus 48 for IPv6. A larger
+send returns too large before copying or transmitting. TCP advertises MSS
+`min(1360, MTU - 40)` for IPv4 or `min(1360, MTU - 60)` for IPv6. The send
+side also honors the peer MSS; TCP options further reduce segment data as
+needed. lwIP calculates these bounds from the configured netif MTU, and the
+common output gate rejects any IP packet above it. Fragmentation stays disabled.
+
+There is no automatic PMTU discovery/adaptation guarantee and no separate
+public packet-too-big result. A successful UDP send transfers queue ownership,
+not peer delivery; a constrained path can drop it. A stream write can similarly
+accept bytes before later progress stalls. Supply finite operation deadlines.
+When ICMP/PTB is absent or filtered, receive/write waits report timeout at their
+original deadline, while close cancels outstanding waits and joins workers.
+Neither a size failure nor a timeout selects a host retry.
 
 The private factory returns an immutable, noncopyable and nonmovable snapshot.
 Its borrowed `ConfigView` contains spans into owned keys/addresses/prefixes,

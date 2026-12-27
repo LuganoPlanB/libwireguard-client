@@ -13,11 +13,11 @@ import (
 // Test-only connected UDP contract service, separate from DNS. Inject a wrong
 // source port before every real reply; a listener-style client would see it.
 func serveUDP(n *netstack.Net, address string) ([]net.PacketConn, error) {
-	c, err := n.ListenUDPAddrPort(netip.MustParseAddrPort(address + ":7007"))
+	c, err := n.ListenUDPAddrPort(netip.AddrPortFrom(netip.MustParseAddr(address), 7007))
 	if err != nil {
 		return nil, err
 	}
-	wrong, err := n.ListenUDPAddrPort(netip.MustParseAddrPort(address + ":7008"))
+	wrong, err := n.ListenUDPAddrPort(netip.AddrPortFrom(netip.MustParseAddr(address), 7008))
 	if err != nil {
 		c.Close()
 		return nil, err
@@ -48,7 +48,7 @@ func serveUDP(n *netstack.Net, address string) ([]net.PacketConn, error) {
 }
 
 func serveUDPControls(n *netstack.Net, address string) (net.PacketConn, error) {
-	c, err := n.ListenUDPAddrPort(netip.MustParseAddrPort(address + ":7010"))
+	c, err := n.ListenUDPAddrPort(netip.AddrPortFrom(netip.MustParseAddr(address), 7010))
 	if err != nil {
 		return nil, err
 	}

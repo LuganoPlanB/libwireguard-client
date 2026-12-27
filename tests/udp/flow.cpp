@@ -107,7 +107,7 @@ void run(wgc_config config, unsigned mtu, bool warm = true) {
     excluded = direct; excluded.address.octets[15] = 1;
     require(wgc_udp_open(raw, &excluded, &denied) == WGC_DENIED && !denied, "noncanonical IPv4");
     excluded = {}; excluded.address.family = WGC_IPV6; excluded.address.octets[0] = 0x20; excluded.port = 7007;
-    require(wgc_udp_open(raw, &excluded, &denied) == WGC_UNSUPPORTED && !denied, "IPv6 unsupported");
+    require(wgc_udp_open(raw, &excluded, &denied) == WGC_DENIED && !denied, "missing IPv6 family denied");
     require(wgc_udp_send(first.get(), nullptr, 1, 0) == WGC_INVALID, "invalid send buffer");
     require(wgc_udp_recv(first.get(), nullptr, 1, &count, &source, 0) == WGC_INVALID && count == 0, "invalid receive buffer");
     pass("policy-and-argument-failures", mtu);

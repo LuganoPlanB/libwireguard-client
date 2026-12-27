@@ -3,6 +3,7 @@
 #include "internal/policy.hpp"
 #include "internal/runtime.hpp"
 #include "vendor_prefix.h"
+#include "internal/lwip_address.hpp"
 extern "C" {
 #include "lwip/tcp.h"
 #include "lwip/priv/tcp_priv.h"
@@ -292,7 +293,6 @@ Status Streams::dial(Endpoint destination, Deadline deadline, std::shared_ptr<St
         }
         if (impl_->stopped) return Status::closed;
         if (destination.port == 0) return Status::invalid_argument;
-        if (destination.address.family != AddressFamily::ipv4) return Status::unsupported;
         if (check_destination(destination.address, impl_->config) != Status::ok) return Status::denied;
         // Retired published handles still own their rings/events and therefore
         // keep charging this generation's fixed quota. The last public release
@@ -346,15 +346,14 @@ Deadline Streams::drive(Deadline now) noexcept {
         }
         if (!self.started) {
             self.started = true;
-            self.pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
+            const auto* assigned = local_address(impl_->config, self.destination.address.family);
+            if (!assigned) { self.fail(Status::denied); next = now; continue; }
+            const auto local = stack_address(*assigned), remote = stack_address(self.destination.address);
+            self.pcb = tcp_new_ip_type(IP_GET_TYPE(&local));
             if (!self.pcb) { self.fail(Status::exhausted); next = now; continue; }
-            ip_addr_t local{}, remote{};
-            IP_SET_TYPE_VAL(local, IPADDR_TYPE_V4); IP_SET_TYPE_VAL(remote, IPADDR_TYPE_V4);
-            std::memcpy(&ip_2_ip4(&local)->addr, impl_->config.local_addresses[0].octets.data(), 4);
-            std::memcpy(&ip_2_ip4(&remote)->addr, self.destination.address.octets.data(), 4);
             auto error = tcp_bind(self.pcb, &local, 0);
             if (error == ERR_OK) error = impl_->policy->permit_flow(InnerProtocol::tcp,
-                {impl_->config.local_addresses[0], self.pcb->local_port}, self.destination, self.permission) == Status::ok ? ERR_OK : ERR_RTE;
+                {*assigned, self.pcb->local_port}, self.destination, self.permission) == Status::ok ? ERR_OK : ERR_RTE;
             if (error != ERR_OK) { self.fail(failure(error)); next = now; continue; }
             tcp_arg(self.pcb, &self); tcp_err(self.pcb, Stream::Impl::error);
             tcp_recv(self.pcb, Stream::Impl::received); tcp_sent(self.pcb, Stream::Impl::sent);

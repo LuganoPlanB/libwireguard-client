@@ -60,7 +60,8 @@ set(WGC_LWIP_SOURCES
   src/core/init.c src/core/def.c src/core/inet_chksum.c src/core/ip.c
   src/core/mem.c src/core/memp.c src/core/netif.c src/core/pbuf.c src/core/sys.c
   src/core/tcp.c src/core/tcp_in.c src/core/tcp_out.c src/core/timeouts.c src/core/udp.c
-  src/core/ipv4/icmp.c src/core/ipv4/ip4.c src/core/ipv4/ip4_addr.c)
+  src/core/ipv4/icmp.c src/core/ipv4/ip4.c src/core/ipv4/ip4_addr.c
+  src/core/ipv6/icmp6.c src/core/ipv6/ip6.c src/core/ipv6/ip6_addr.c src/core/ipv6/nd6.c)
 list(TRANSFORM WGC_LWIP_SOURCES PREPEND "${lw}/")
 wgc_vendor_c_objects(wgc_lwip ${WGC_LWIP_SOURCES})
 target_compile_definitions(wgc_lwip PRIVATE _POSIX_C_SOURCE=200809L)

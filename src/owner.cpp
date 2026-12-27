@@ -9,6 +9,7 @@ extern "C" {
 #include "lwip/init.h"
 #include "lwip/ip.h"
 #include "lwip/ip4.h"
+#include "lwip/ip6.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/priv/tcp_priv.h"
@@ -79,6 +80,7 @@ struct Owner::Impl {
         device->name[0] = 'w'; device->name[1] = 'g';
         device->mtu = static_cast<u16_t>(self.config.mtu);
         device->output = output;
+        device->output_ip6 = output6;
         device->flags = 0; // raw point-to-point IP: no Ethernet, ARP or broadcast
         return ERR_OK;
     }
@@ -102,6 +104,10 @@ struct Owner::Impl {
             return sent == Status::ok ? ERR_OK : sent == Status::exhausted ? ERR_MEM : ERR_IF;
         } catch (const std::bad_alloc&) { self.fail(Status::exhausted); return ERR_MEM; }
         catch (...) { self.fail(Status::system_error); return ERR_IF; }
+    }
+    static err_t output6(netif* device, pbuf* chain, const ip6_addr_t*) noexcept {
+        // Raw IP needs neither neighbor resolution nor a link-layer address.
+        return output(device, chain, nullptr);
     }
     static void timer(void* context) noexcept {
         auto& value = *static_cast<Timer*>(context);
@@ -169,7 +175,6 @@ struct Owner::Impl {
             if (status == Status::contended) { ++rx_contentions; return false; }
             if (status == Status::exhausted || status == Status::closed) return false;
             if (status != Status::ok) { ++input_drops; continue; }
-            if ((std::to_integer<unsigned>(data[0]) >> 4) != 4) { ++input_drops; continue; }
             // RX must remain possible when queued TCP sends fill MEM_SIZE.
             // Its independent fixed pool reserves space for ACKs/progress;
             // outgoing packets continue to use the ordinary PBUF_RAM heap.
@@ -197,13 +202,20 @@ struct Owner::Impl {
         else sys_restart_timeouts();
         if (!clock_ok()) return;
         ip4_addr_t address{}, mask{}, gateway{};
-        const auto local = config.local_addresses[0].octets;
-        std::memcpy(&address.addr, local.data(), 4);
+        for (const auto& local : config.local_addresses)
+            if (local.family == AddressFamily::ipv4) std::memcpy(&address.addr, local.octets.data(), 4);
         mask.addr = 0xffffffffU;
-        if (!netif_add(&interface, &address, &mask, &gateway, this, initialize_netif, ip4_input)) {
+        if (!netif_add(&interface, &address, &mask, &gateway, this, initialize_netif, ip_input)) {
             fail(Status::exhausted); return;
         }
         netif_active = true;
+        for (const auto& local : config.local_addresses) {
+            if (local.family != AddressFamily::ipv6) continue;
+            ip6_addr_t assigned{};
+            std::memcpy(assigned.addr, local.octets.data(), 16);
+            netif_ip6_addr_set(&interface, 0, &assigned);
+            netif_ip6_addr_set_state(&interface, 0, IP6_ADDR_PREFERRED);
+        }
         netif_set_default(&interface); netif_set_up(&interface); netif_set_link_up(&interface);
         startup.store(Status::ok); running.store(true);
         if (started.signal() != Status::ok) { fail(Status::system_error); return; }
@@ -292,8 +304,8 @@ Owner& Owner::operator=(Owner&& other) noexcept {
 }
 Status Owner::start(const ConfigView& config, OwnerCallbacks callbacks) noexcept {
     if (impl_ && impl_->running.load()) return Status::invalid_argument;
-    if (!callbacks.transmit || config.local_addresses.size() != 1 ||
-        config.local_addresses[0].family != AddressFamily::ipv4) return Status::invalid_argument;
+    if (!callbacks.transmit || config.local_addresses.empty() || config.local_addresses.size() > 2)
+        return Status::invalid_argument;
     if (stack_slot.test_and_set()) return Status::exhausted;
     bool claimed = true;
     try {

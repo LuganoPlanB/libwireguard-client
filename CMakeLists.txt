@@ -41,6 +41,9 @@ target_link_libraries(wgc_linux PRIVATE Threads::Threads)
 wgc_vendor_adapter_objects(wgc_lwip_clock "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/lwip_clock.cpp")
 target_include_directories(wgc_lwip_clock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/lwip_clock.hpp")
+wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/lwip_address.hpp")
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip/dual_stack.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip/mtu.cpp")
 wgc_register_files(BACKEND "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/native.hpp")
 foreach(header IN ITEMS types config policy packet engine owner tunnel runtime)
   wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/${header}.hpp")
@@ -162,6 +165,7 @@ if(BUILD_TESTING)
   add_subdirectory(tests/tcp)
   add_subdirectory(tests/interop)
   add_subdirectory(tests/udp)
+  add_subdirectory(tests/ip)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
@@ -169,5 +173,5 @@ wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")

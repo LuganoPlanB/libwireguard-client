@@ -10,9 +10,13 @@ _Static_assert(_Generic(&wg_init, wgc_probe_engine_status (*)(void): 1, default:
                "Archive consumer wg_init result must match locked engine ABI");
 
 #if !NO_SYS || !LWIP_UDP || LWIP_SOCKET || LWIP_NETCONN || LWIP_ARP || LWIP_ETHERNET || LWIP_DNS || \
-    LWIP_DHCP || LWIP_AUTOIP || LWIP_IGMP || LWIP_IPV6 || LWIP_RAW || \
+    LWIP_DHCP || LWIP_AUTOIP || LWIP_IGMP || !LWIP_IPV6 || LWIP_RAW || \
     LWIP_SNMP || LWIP_MDNS_RESPONDER || IP_FRAG || IP_REASSEMBLY || IP_FORWARD
 #error Unapproved lwIP module enabled
+#endif
+#if LWIP_IPV6_AUTOCONFIG || LWIP_IPV6_SEND_ROUTER_SOLICIT || LWIP_IPV6_DUP_DETECT_ATTEMPTS || \
+    LWIP_IPV6_MLD || LWIP_IPV6_DHCP6 || LWIP_IPV6_FORWARD || LWIP_IPV6_FRAG || LWIP_IPV6_REASS
+#error IPv6 must remain static, unicast and unfragmented
 #endif
 
 /* Down-device ownership only: no standard bind, test channel, peer or socket. */

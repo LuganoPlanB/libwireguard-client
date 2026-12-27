@@ -5,7 +5,17 @@
 #define LWIP_SOCKET 0
 #define LWIP_NETCONN 0
 #define LWIP_IPV4 1
-#define LWIP_IPV6 0
+#define LWIP_IPV6 1
+/* Static unicast addresses on a raw point-to-point interface only. */
+#define LWIP_IPV6_NUM_ADDRESSES 1
+#define LWIP_IPV6_AUTOCONFIG 0
+#define LWIP_IPV6_SEND_ROUTER_SOLICIT 0
+#define LWIP_IPV6_DUP_DETECT_ATTEMPTS 0
+#define LWIP_IPV6_MLD 0
+#define LWIP_IPV6_DHCP6 0
+#define LWIP_IPV6_FORWARD 0
+#define LWIP_IPV6_FRAG 0
+#define LWIP_IPV6_REASS 0
 #define LWIP_ARP 0
 #define LWIP_ETHERNET 0
 #define LWIP_TCP 1
@@ -26,6 +36,8 @@
 #define MEM_ALIGNMENT 8
 #define MEM_SIZE (64 * 1024)
 #define TCP_MSS 1360
+/* The fixed pool/MSS ceiling is further reduced by each netif MTU and family. */
+#define TCP_CALCULATE_EFF_SEND_MSS 1
 #define MEMP_NUM_TCP_SEG 48
 #define MEMP_NUM_TCP_PCB 32
 #define MEMP_NUM_SYS_TIMEOUT 64

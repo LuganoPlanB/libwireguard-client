@@ -143,8 +143,9 @@ void layout_case() {
     wgc_release(nullptr);
     Fixture fixture(true);
     config_fixture_ipv6(&fixture.values);
-    require(wgc_open(&fixture.values.config, &invalid) == WGC_UNSUPPORTED && !invalid, "premature IPv6 support");
-    std::puts("layout_cases=7 null_controls=4 ipv6_rejected=1");
+    require(wgc_open(&fixture.values.config, &invalid) == WGC_OK && invalid, "static IPv6 owner");
+    require(wgc_close(invalid) == WGC_OK, "static IPv6 close"); wgc_release(invalid);
+    std::puts("layout_cases=7 null_controls=4 ipv6_opened=1");
 }
 void concurrent_case() {
     Fixture fixture(true);
