@@ -9,8 +9,9 @@ The validator checks a bounded owned configuration copy, wipes it and returns;
 it creates no tunnel and makes no readiness claim. A configured resolver must
 pass the same inner destination policy used for future flows.
 Numeric IPv4 TCP dial/read/write/shutdown-write/cancel/release are implemented.
-The remaining datagram and resolver signatures below remain a compile-only
-specification and enter the header with their implementations. Linux x86_64 is
+Connected numeric IPv4 UDP open/send/recv/cancel/release are implemented.
+The remaining resolver signature below remains a compile-only specification
+and enters the header with its implementation. Linux x86_64 is
 the only supported client target.
 The TCP, DNS and engine release gates in `dependencies.md` remain blocking.
 
@@ -229,6 +230,60 @@ Swift/JNI adapters own these same references outside the core and copy their
 managed buffers when required. They must coordinate release with active calls;
 no UI thread or global process hooks are required. Future platform qualification
 is described in `porting.md`; native peer/leak evidence is still required.
+
+## Connected UDP
+
+UDP open creates and binds a private raw-stack PCB on the owner before
+publishing its handle; it does not wait for a handshake or send a datagram.
+Each immutable remote tuple gets a distinct ephemeral inner port, including
+two flows to the same remote. A successful send copies one complete message
+into that flow's owned queue, without promising peer delivery. Send admission
+checks the configured MTU before copying: IPv4 payload is at most MTU minus
+20 IP and 8 UDP bytes (548–1392 bytes with the current MTU range). IPv6 stays
+unsupported; its future fixed-header limit is MTU minus 48 bytes. Fragmentation
+and DNS remain disabled. The owner uses connected UDP and the packet policy
+accepts only matching replies after that flow has sent traffic.
+
+Each generation has at most 32 UDP contexts with eight fixed message entries
+per receive queue and per send queue. Each entry holds up to 1392 bytes plus
+length and sender metadata. Retained closed/canceled handles keep their quota
+until release. Empty messages occupy an entry too. Receive copies/consumes one
+entry; short buffers consume/drop it, preserve caller bytes and return only the
+required count with zero source metadata. A zero-capacity receive can consume
+an empty message successfully. One sender and one receiver may overlap, with
+same-direction competitors returning busy. Caller queue waits retain the
+original monotonic deadline; a zero timeout checks once. Close cancels waits,
+detaches PCBs and packet permissions on owner, and retained handles preserve
+only their original generation.
+
+Across all UDP flows, each direction admits at most 128 messages and 32768
+payload bytes. These logical queue limits are separate from the fixed backing
+storage, the packet rings, TCP and lwIP pools. Empty messages charge one slot.
+Both global limits are reserved atomically before a message is copied. Excess
+input is dropped whole with sanitized per-flow and total counters; it never
+blocks the owner. A zero-time send reports `WGC_RESOURCE` when queue admission
+is unavailable; a timed send may wait for quota and returns `WGC_TIMEOUT` at
+its original deadline. Neither failure transfers a message. Private snapshots
+retain message/byte occupancies, peaks, accepted/submitted/consumed counts,
+drop and pressure counts without payload data. UDP loss, duplication and
+reordering remain visible to the caller; the adapter supplies no reliability.
+
+UDP source ports increase through 49152–65535 without reuse within one tunnel
+generation. Exhaustion returns resource rather than wrapping. Retirement
+detaches the callback, removes the PCB and retires packet permission before a
+context is released; recycled PCB addresses cannot revive an old context.
+Close cancels admitted waits and settles them before destroying manager state.
+Retained closed handles cannot access a new tunnel, including one configured
+with different keys and an endpoint that reuses the same inner source port.
+
+UDP itself contains no application-message generation identity. If an operator
+reopens the same peer identity and exact inner tuple, a delayed reply that the
+peer encrypts into the new session after new traffic can be indistinguishable
+from a current reply. No finite waiting period proves otherwise. Applications
+that need freshness must validate their own request identifiers or equivalent
+end-to-end protocol state. Do not treat tuple permission or WireGuard replay
+protection as application response freshness. This limit does not permit
+queued data or stale callbacks from a retired local flow to reach a new one.
 
 ## C++ failure containment
 

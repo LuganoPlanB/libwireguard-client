@@ -9,8 +9,8 @@
 _Static_assert(_Generic(&wg_init, wgc_probe_engine_status (*)(void): 1, default: 0),
                "Archive consumer wg_init result must match locked engine ABI");
 
-#if !NO_SYS || LWIP_SOCKET || LWIP_NETCONN || LWIP_ARP || LWIP_ETHERNET || LWIP_DNS || \
-    LWIP_DHCP || LWIP_AUTOIP || LWIP_IGMP || LWIP_IPV6 || LWIP_UDP || LWIP_RAW || \
+#if !NO_SYS || !LWIP_UDP || LWIP_SOCKET || LWIP_NETCONN || LWIP_ARP || LWIP_ETHERNET || LWIP_DNS || \
+    LWIP_DHCP || LWIP_AUTOIP || LWIP_IGMP || LWIP_IPV6 || LWIP_RAW || \
     LWIP_SNMP || LWIP_MDNS_RESPONDER || IP_FRAG || IP_REASSEMBLY || IP_FORWARD
 #error Unapproved lwIP module enabled
 #endif

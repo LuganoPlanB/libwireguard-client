@@ -26,5 +26,18 @@ int main(void) {
         const char *name = "must be cleared";
         if (wgc_error_name(invalid[i], &name) != WGC_INVALID || name != NULL) return 3;
     }
+    {
+        wgc_datagram *flow = NULL;
+        wgc_error (*open_udp)(wgc_tunnel *, const wgc_endpoint *, wgc_datagram **) = wgc_udp_open;
+        size_t count = 99;
+        wgc_endpoint source, zero = {0};
+        memset(&source, 0xa5, sizeof source);
+        if (open_udp(NULL, NULL, &flow) != WGC_INVALID || flow != NULL) return 4;
+        if (wgc_udp_send(NULL, NULL, 0, 0) != WGC_INVALID) return 5;
+        if (wgc_udp_recv(NULL, NULL, 0, &count, &source, 0) != WGC_INVALID ||
+            count != 0 || memcmp(&source, &zero, sizeof source) != 0) return 6;
+        if (wgc_udp_cancel(NULL) != WGC_INVALID) return 7;
+        wgc_udp_release(NULL);
+    }
     return 0;
 }

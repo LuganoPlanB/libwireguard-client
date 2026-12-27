@@ -1028,9 +1028,9 @@ thread self-close/cancel before acquiring their mutex. No app callback exists.
 Before removing its netif the owner aborts active, time-wait and bound TCP PCBs
 and closes listen PCBs on the owner thread. Owner-specific timeout/context pairs
 are removed. Static lwIP cyclic timers have no generation-owned context and
-are rebased by sys_restart_timeouts after one-time lwIP initialization. DNS/UDP
-state is absent because those modules remain disabled; enabling them requires
-matching teardown and native tests in their later milestones.
+are rebased by sys_restart_timeouts after one-time lwIP initialization. UDP
+contexts detach callbacks, remove PCBs and retire packet permissions before
+netif removal. DNS remains disabled and requires its designated later tests.
 
 The exact noisetun peer/device release sites receive a small lifetime patch
 from `cmake/ports/noisetun/SecureTeardown.cmake`. It verifies both original file
@@ -1056,3 +1056,54 @@ failure; permanent live-bind loss; seeded PCB cleanup; and a simulated 60-day
 monotonic suspend gap followed by explicit cancellation and fresh open. Every
 held test operation has a bounded release/join cleanup. These native local
 checks do not qualify another OS, standalone interoperability or egress safety.
+
+## Connected inner UDP ownership
+
+`src/datagram.hpp` is a portable interface with independent header compilation,
+including the testing-OFF platform build. `datagram_api.cpp` uses the common
+C boundary and counted tunnel-call admission. Only `datagram.cpp` includes
+lwIP UDP types. Its manager shares the existing single stack owner and packet
+policy; it has no host UDP or resolver entry. PCB allocation, ephemeral bind,
+connect, send, receive callback, pbuf release and teardown all run on owner.
+Each message queue owns its complete payload and sender tuple; borrowed caller
+buffers never survive a call. Receive entries use a single owner producer and
+one admitted reader: an atomic slot state publishes the whole entry, then
+claims it for copying or dropping before reuse. Teardown purges only unclaimed
+entries; the admitted reader releases its own charge before manager destruction. No receive
+mutex can cause a callback to lose a message while the queue has space.
+Closing detaches all UDP callbacks and permissions
+before removing the netif, with the original snapshot alive through cleanup.
+
+The `datagrams-flow-ownership` lane uses the independently implemented local
+WireGuard Go peer from `tests/interop`. It tests zero-length, binary and exact
+MTU payloads, oversize rejection, FIFO boundaries, same-remote and routed-remote
+isolation, short and zero-capacity receive buffers and wrong sender ports at
+MTU 576/1280/1420. The independent peer logs only payload digests/counts and
+successful wrong-port injection counts. DNS in the library stays disabled.
+The pressure lanes reserve message/byte quotas together in one atomic word
+per direction, independently from packet/TCP storage. Logical UDP occupancy is
+at most 128 messages and 32KiB each way, with eight entries per flow. Only a
+queued message owns a reservation, released exactly once on submission,
+consumption, short-buffer drop or teardown. Counters and peaks contain no data.
+Per-flow input overflow drops immediately. Shared quota waits retry on bounded
+one-millisecond intervals capped by the original deadline, without cross-flow
+event ownership; idle flows add no tick. Owner sends at most one message per
+flow per turn, so UDP flood/pressure cannot monopolize stack processing.
+
+Controlled independent-peer cases inject a gap, duplicates, reordering,
+64-message floods, global message/byte pressure and delayed old replies while
+a concurrent TCP echo must keep progressing with exact bytes. Linker-only
+test instrumentation holds stack send pressure and observes actual native
+wait entry before flow cancellation or parent close. Cleanup releases every
+hold, joins users and requires fd/thread baselines. Additional cases exercise
+32 charged/retained contexts, actual recycled PCB addresses, stale callback
+injection and actual inner source-port reuse across fresh peer configurations.
+Within a generation the allocator never reuses ports 49152–65535 and fails at
+exhaustion. The exact-tuple/application freshness limit across same-identity
+reopens is explicit in `api.md`; UDP is not made reliable or replay-aware here.
+Cold-start lanes begin with UDP, without a TCP warmup. Harness readiness accepts
+partial JSON publication only within its bounded deadline, records actual
+working directories, and reaps both peer generations on all exits.
+
+These local tests do not qualify IPv6, independent egress or future OS targets.
+Dependency security release blocks remain in force.

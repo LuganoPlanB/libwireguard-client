@@ -77,6 +77,7 @@ std::atomic<bool> tail_lock_held{};
 std::atomic<unsigned> closing_owned{};
 bool owner_waiting{}, release_owner{}, write_held{}, release_write{}, write_finished{};
 std::atomic<bool> hold_owner_wait{}, hold_tcp_write{};
+std::atomic<std::size_t> owner_ready_bytes{}, owner_submitted{};
 thread_local bool observe_writer{}, hold_reader{}, hold_expiry{};
 thread_local bool observe_read_wait{};
 std::atomic<unsigned> read_waits{};
@@ -158,6 +159,7 @@ struct Release {
     ~Release() {
         pressure = false;
         output_pressure = false;
+        owner_ready_bytes = 0;
         std::lock_guard lock(observation); release_reader = release_expiry = release_input = release_owner = release_write = true; changed.notify_all();
     }
 };
@@ -319,12 +321,19 @@ void pressure_case(wgc_tunnel* tunnel, std::string_view mode) {
         require(wgc_shutdown_write(stream, 0) == WGC_BUSY, "half-close shares write-direction admission");
         if (mode == "timed-ready") {
             require(wait([] { return expiry_held; }), "expired native write wait held before observation");
+            { std::lock_guard lock(observation); owner_waiting = release_owner = false; }
+            owner_submitted = 0;
+            owner_ready_bytes = original.size();
+            hold_owner_wait = true;
             pressure = false;
             require(wait([&] { return attempts.load() > before; }, 2500ms), "poll callback retried after memory pressure");
-            const auto end = std::chrono::steady_clock::now() + 2s;
-            while (stream->stream->stats().write_queued && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(1ms);
+            require(wait([] { return owner_waiting; }), "owner held outside queue mutex after submission");
+            require(owner_submitted.load() == original.size() && stream->stream->stats().write_queued == 0,
+                    "expired writer observes actual queue space with owner quiescent");
             { std::lock_guard lock(observation); release_expiry = true; changed.notify_all(); }
             workers.join(); require(result == WGC_OK && accepted == extra.size(), "readiness wins expired wait with exact owned prefix");
+            owner_ready_bytes = 0;
+            { std::lock_guard lock(observation); release_owner = true; changed.notify_all(); }
             auto expected = original; expected.insert(expected.end(), extra.begin(), extra.end());
             read_all(stream, expected); settled(stream, expected.size());
         } else {
@@ -759,6 +768,7 @@ extern "C" err_t __wrap_wgc_private_tcp_write(tcp_pcb* pcb, const void* bytes, u
     }
     if (pressure.load()) { ++rejected; notify(); return ERR_MEM; }
     const auto result = __real_wgc_private_tcp_write(pcb, bytes, count, flags);
+    if (result == ERR_OK && owner_ready_bytes.load()) owner_submitted += count;
     if (held) { std::lock_guard lock(observation); write_finished = true; changed.notify_all(); }
     notify(); return result;
 }
@@ -830,7 +840,10 @@ extern "C" wgc::Status __wrap__ZN3wgc8platform5Mutex8try_lockEv(wgc::platform::M
 extern "C" wgc::Status __real__ZN3wgc8platform5Event4waitENS_8DeadlineERKNS0_12CancellationE(wgc::platform::Event*, wgc::Deadline, const wgc::platform::Cancellation&);
 extern "C" wgc::Status __wrap__ZN3wgc8platform5Event4waitENS_8DeadlineERKNS0_12CancellationE(wgc::platform::Event* event, wgc::Deadline deadline, const wgc::platform::Cancellation& token) {
     if (observe_read_wait) { ++read_waits; notify(); }
-    if (wgc::Owner::on_stack_thread() && hold_owner_wait.exchange(false)) {
+    // Keep the hold armed until the requested bytes have actually left the
+    // application queue. Event::wait runs outside the stream queue mutex.
+    if (wgc::Owner::on_stack_thread() &&
+        owner_submitted.load() >= owner_ready_bytes.load() && hold_owner_wait.exchange(false)) {
         std::unique_lock lock(observation); owner_waiting = true; changed.notify_all();
         (void)changed.wait_for(lock, 5s, [] { return release_owner; });
     }

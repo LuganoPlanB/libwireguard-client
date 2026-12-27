@@ -120,6 +120,18 @@ wgc_error wgc_shutdown_write(wgc_stream *, uint64_t timeout_ns);
 wgc_error wgc_stream_cancel(wgc_stream *);
 void wgc_stream_release(wgc_stream *);
 
+/* Connected IPv4 UDP inside the tunnel. Atomic sends copy one whole message,
+ * including size zero. Receives consume one message; TOO_LARGE drops it and
+ * reports its required size with a cleared source and untouched buffer.
+ * NULL buffer with zero size/capacity is valid. Cancellation is sticky.
+ * A zero-time send reports RESOURCE on queue pressure; timed waits can TIMEOUT. */
+wgc_error wgc_udp_open(wgc_tunnel *, const wgc_endpoint *, wgc_datagram **out);
+wgc_error wgc_udp_send(wgc_datagram *, const void *, size_t size, uint64_t timeout_ns);
+wgc_error wgc_udp_recv(wgc_datagram *, void *, size_t capacity, size_t *count,
+                       wgc_endpoint *source, uint64_t timeout_ns);
+wgc_error wgc_udp_cancel(wgc_datagram *);
+void wgc_udp_release(wgc_datagram *);
+
 #ifdef __cplusplus
 }
 #endif
