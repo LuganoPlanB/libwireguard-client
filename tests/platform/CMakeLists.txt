@@ -36,6 +36,8 @@ wgc_register_files(COMMON "${WGC_ROOT}/src/tunnel.cpp" "${WGC_ROOT}/src/lifecycl
 wgc_register_files(COMMON "${WGC_ROOT}/src/stream_api.cpp" "${WGC_ROOT}/src/stream.hpp")
 wgc_register_files(COMMON "${WGC_ROOT}/src/datagram_api.cpp" "${WGC_ROOT}/src/datagram.hpp")
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/datagram.cpp")
+wgc_register_files(COMMON "${WGC_ROOT}/src/resolver_api.cpp" "${WGC_ROOT}/src/dns.hpp")
+wgc_register_files(ADAPTER "${WGC_ROOT}/src/resolver.cpp")
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/stream.cpp")
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/engine.cpp" "${WGC_ROOT}/src/engine_bridge.c"
   "${WGC_ROOT}/src/engine_bridge.h")
@@ -64,6 +66,14 @@ foreach(interface IN LISTS WGC_PRIVATE_INTERFACES)
   add_test(NAME portability-interface-${interface} COMMAND interface_${interface})
   set_tests_properties(portability-interface-${interface} PROPERTIES LABELS portability TIMEOUT 5)
 endforeach()
+
+set(resolver_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_resolver.cpp")
+file(WRITE "${resolver_source}" "#include \"dns.hpp\"\nint main() { return 0; }\n")
+add_executable(interface_resolver "${resolver_source}")
+target_include_directories(interface_resolver PRIVATE "${WGC_ROOT}/src")
+wgc_configure_cpp_target(interface_resolver TEST)
+add_test(NAME portability-interface-resolver COMMAND interface_resolver)
+set_tests_properties(portability-interface-resolver PROPERTIES LABELS portability TIMEOUT 5)
 
 set(stream_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_stream.cpp")
 file(WRITE "${stream_source}" "#include \"stream.hpp\"\nint main() { return 0; }\n")

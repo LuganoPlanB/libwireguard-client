@@ -10,8 +10,7 @@ it creates no tunnel and makes no readiness claim. A configured resolver must
 pass the same inner destination policy used for future flows.
 Numeric IPv4/IPv6 TCP dial/read/write/shutdown-write/cancel/release are implemented.
 Connected numeric IPv4/IPv6 UDP open/send/recv/cancel/release are implemented.
-The remaining resolver signature below remains a compile-only specification
-and enters the header with its implementation. Linux x86_64 is
+Bounded A/AAAA resolution uses the configured inner resolver. Linux x86_64 is
 the only supported client target.
 The TCP, DNS and engine release gates in `dependencies.md` remain blocking.
 
@@ -70,7 +69,7 @@ storage, and has no partial result on failure. Too small an answer capacity
 returns too large and zero count. Capacity zero is invalid. Results require
 destination policy checks again at dial/send; an answer grants no permission.
 
-## Operation signatures (remaining deferred calls are compile-only)
+## Operation signatures
 
 Timeouts are relative unsigned monotonic nanoseconds measured from call entry.
 Zero checks ready state once and never waits; UINT64_MAX is the largest finite
@@ -241,7 +240,7 @@ two flows to the same remote. A successful send copies one complete message
 into that flow's owned queue, without promising peer delivery. Send admission
 checks the configured MTU before copying: IPv4 payload is at most MTU minus
 20 IP and 8 UDP bytes (548–1392 bytes with the current MTU range). IPv6 uses
-MTU minus 48 bytes. Fragmentation and DNS remain disabled. The owner uses
+MTU minus 48 bytes. Fragmentation remains disabled. The owner uses
 connected UDP and the packet policy
 accepts only matching replies after that flow has sent traffic.
 
@@ -285,6 +284,78 @@ that need freshness must validate their own request identifiers or equivalent
 end-to-end protocol state. Do not treat tuple permission or WireGuard replay
 protection as application response freshness. This limit does not permit
 queued data or stale callbacks from a retired local flow to reach a new one.
+
+## Resolver transport
+
+`wgc_resolve` accepts exactly one family per call (`WGC_IPV4` for A or
+`WGC_IPV6` for AAAA). Names are counted ASCII labels, 1–63 bytes each,
+with letters, digits and interior hyphens; total length is at most 253 bytes
+plus an optional final dot. Embedded NUL, empty labels and non-ASCII input
+are invalid. Convert internationalized names to IDNA ASCII in the caller.
+Names are absolute even without a final dot: there are no search domains,
+mDNS, hosts-file lookup, host resolver calls or fallback servers.
+
+A name requires the explicit numeric `config.resolver`, admitted by the same
+inner destination policy as any flow. An absent resolver returns `WGC_DNS`.
+Numeric IPv4 and IPv6 literals bypass DNS, even without a resolver and with a
+zero timeout; malformed numeric-looking input is invalid. The requested family
+and destination policy still apply. IPv6 scope IDs and embedded IPv4 forms are
+unsupported. Leading-zero IPv4 components are rejected.
+
+Each lookup owns a connected inner UDP flow and one classic DNS query of at
+most 271 bytes, with a 512-byte response limit and no EDNS;
+its transaction uses the locked sodium random generator. Replies require the
+exact configured source tuple, transaction, question, type and class. Parsing
+checks every section and length, bounds records to 32, follows at most eight
+CNAME links in the same response, rejects cycles and contradictory alias data,
+and returns at most 16 distinct addresses. Referrals or CNAME targets without
+an address in that response return `WGC_DNS`. Malformed replies, NXDOMAIN and
+other DNS error responses also return `WGC_DNS`. A TC response, oversized UDP
+reply or answer set returns `WGC_TOO_LARGE`; TCP fallback and fragmentation
+are not implemented. There are no retransmissions or alternate-server retries.
+Internal slot-mutex contention retries before publishing any flow or query,
+using one-millisecond private waits capped by the original deadline. Actual
+UDP context exhaustion returns resource immediately. At most 32 resolver calls
+per tunnel generation may own temporary state; further admission returns resource.
+Contending calls own at most 64 additional Linux wake descriptors in aggregate.
+One absolute deadline covers slot admission, owner initialization, send and
+receive. Close/cancel interrupts its
+ordinary datagram waits. No lookup state or TTL cache is shared across calls
+or tunnel generations. Output is copied only after the whole result succeeds;
+failure clears count and preserves the caller's answer storage.
+
+All returned addresses pass the configured destination policy. They still need
+the existing checks at dial/send and packet output. A DNS result is neither a
+permission token nor TLS identity: retain the original requested hostname for
+TLS certificate and SNI checks. Hostname dial integration and retry qualification
+are described below. The upstream lwIP DNS
+module remains disabled; the dependency advisory and release gates stay in force.
+
+## Hostname dialing and TLS identity
+
+`wgc_dial_hostname(tunnel, name, name_size, family, port, timeout_ns, out)`
+resolves one explicit family, filters every answer, then tries the permitted
+candidates in response order. The existing numeric dial admission rechecks
+each address, and every emitted packet passes the same netif policy. A
+definitive refusal/reset permits the next candidate; timeout, cancellation,
+closure, resource exhaustion or other errors end the operation. All-reset
+results return `WGC_RESET`. It never tries another family, server or host path.
+An omitted family returns denied before any DNS traffic. One absolute deadline
+created at entry covers lookup, contention, every candidate and publication;
+no retry renews that budget. Lookup/flow state is pinned to the original tunnel
+until return. There is no TTL cache or address state to carry across a reopen.
+
+Successful hostname dialing copies the exact original counted input into its
+stream handle (at most 254 bytes, plus a terminating NUL). Query normalization
+and CNAME traversal do not replace this identity. `wgc_stream_server_name`
+returns a borrowed pointer and length valid through stream release, including
+after parent close. Pure numeric `wgc_dial` returns NULL/zero metadata; numeric
+literals supplied to `wgc_dial_hostname` retain their exact input without DNS.
+The caller supplies TLS, selects DNS-name or IP-address certificate matching
+as appropriate, retains IDNA responsibility, and uses the requested identity
+for verification/SNI rather than a resolved or CNAME target. This metadata
+does not implement TLS or certify a peer. Stream release still requires
+quiescent caller references; callers never free the borrowed name.
 
 ## C++ failure containment
 

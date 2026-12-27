@@ -103,6 +103,17 @@ wgc_common_objects(wgc_datagram_api "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram_ap
 target_include_directories(wgc_datagram_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include")
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.hpp")
 target_link_libraries(wireguard-client PRIVATE wgc_datagram wgc_datagram_api)
+wgc_vendor_adapter_objects(wgc_resolver "${CMAKE_CURRENT_SOURCE_DIR}/src/resolver.cpp")
+target_include_directories(wgc_resolver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
+  "${WGC_SODIUM_PREFIX}/include")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/resolver.cpp"
+  PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
+wgc_common_objects(wgc_resolver_api "${CMAKE_CURRENT_SOURCE_DIR}/src/resolver_api.cpp")
+target_include_directories(wgc_resolver_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include")
+wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/dns.hpp")
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/dns/parser.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/dns/transport.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dns/candidates.cpp")
+target_link_libraries(wireguard-client PRIVATE wgc_resolver wgc_resolver_api)
 wgc_common_objects(wgc_lifecycle_api "${CMAKE_CURRENT_SOURCE_DIR}/src/lifecycle_api.cpp")
 wgc_common_objects(wgc_tunnel "${CMAKE_CURRENT_SOURCE_DIR}/src/tunnel.cpp")
 wgc_vendor_adapter_objects(wgc_engine "${CMAKE_CURRENT_SOURCE_DIR}/src/engine.cpp")
@@ -166,12 +177,14 @@ if(BUILD_TESTING)
   add_subdirectory(tests/interop)
   add_subdirectory(tests/udp)
   add_subdirectory(tests/ip)
+  add_subdirectory(tests/dns)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api" "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/dns"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")

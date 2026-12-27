@@ -13,7 +13,8 @@ if(NOT definitions MATCHES "(^|\n)wgc_config_validate T ")
   message(FATAL_ERROR "Missing real unmangled C configuration validator")
 endif()
 foreach(entry IN ITEMS wgc_open wgc_close wgc_release wgc_cancel wgc_status wgc_dial wgc_read wgc_write wgc_shutdown_write wgc_stream_cancel wgc_stream_release
-    wgc_udp_open wgc_udp_send wgc_udp_recv wgc_udp_cancel wgc_udp_release)
+    wgc_udp_open wgc_udp_send wgc_udp_recv wgc_udp_cancel wgc_udp_release wgc_resolve
+    wgc_dial_hostname wgc_stream_server_name)
   if(NOT definitions MATCHES "(^|\n)${entry} T ")
     message(FATAL_ERROR "Missing real lifecycle export: ${entry}")
   endif()

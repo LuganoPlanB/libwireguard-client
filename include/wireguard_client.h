@@ -133,6 +133,27 @@ wgc_error wgc_udp_recv(wgc_datagram *, void *, size_t capacity, size_t *count,
 wgc_error wgc_udp_cancel(wgc_datagram *);
 void wgc_udp_release(wgc_datagram *);
 
+/* Bounded ASCII DNS A/AAAA lookup through the explicitly configured inner
+ * resolver only. Numeric literals issue no query. IDNA belongs to the caller.
+ * No search domains, host lookup, mDNS, cache or fallback transport. DNS TC or
+ * an oversized reply/answer set returns TOO_LARGE; no TCP retry is implemented.
+ * Failure leaves answers unchanged and clears count. Capacity must be positive. */
+wgc_error wgc_resolve(wgc_tunnel *, const char *name, size_t name_size,
+                      uint32_t family, wgc_address *answers, size_t capacity,
+                      size_t *count, uint64_t timeout_ns);
+
+/* Resolve and dial one explicit family, retrying permitted candidates only
+ * after definitive reset/refusal, with one original deadline. No family,
+ * resolver or host fallback. Failure publishes NULL. The input name is copied. */
+wgc_error wgc_dial_hostname(wgc_tunnel *, const char *name, size_t name_size,
+                            uint32_t family, uint16_t port, uint64_t timeout_ns,
+                            wgc_stream **out);
+/* Borrowed immutable exact input for caller TLS verification/SNI, NUL-terminated
+ * in addition to the counted length. Valid until stream release, even after
+ * close. Numeric wgc_dial has no name: success returns NULL/zero. No TLS is
+ * performed by this library; an address result never substitutes for identity. */
+wgc_error wgc_stream_server_name(const wgc_stream *, const char **name, size_t *name_size);
+
 #ifdef __cplusplus
 }
 #endif

@@ -38,6 +38,7 @@ const clientIP = "10.77.0.2"
 const tunnelIP6 = "fd77::1"
 const clientIP6 = "fd77::2"
 const routedIP = "198.18.0.9"
+const refusedIP = "10.77.0.4" // Assigned test address with no TCP echo listener.
 const echoPort = 7007
 
 type credentials struct {
@@ -218,7 +219,10 @@ func (r *router) Write(bufs [][]byte, offset int) (int, error) {
 			continue
 		}
 		switch netip.AddrFrom4([4]byte(p[16:20])).String() {
-		case tunnelIP:
+		case tunnelIP, refusedIP:
+			if netip.AddrFrom4([4]byte(p[16:20])).String() == refusedIP && len(p) >= 40 && p[9] == 6 && p[33]&2 != 0 {
+				fmt.Println("DNS_REFUSED_SYN received=1")
+			}
 			if _, err := r.Device.Write([][]byte{p}, 0); err != nil {
 				return 0, err
 			}
@@ -298,15 +302,37 @@ func serveDNS(n *netstack.Net) (net.PacketConn, error) {
 	if err != nil {
 		return nil, err
 	}
+	wrong, err := n.ListenUDPAddrPort(netip.MustParseAddrPort(tunnelIP + ":54"))
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
 	go func() {
+		defer wrong.Close()
 		b := make([]byte, 512)
 		for {
 			size, src, err := c.ReadFrom(b)
 			if err != nil {
 				return
 			}
+			// Count every packet before parsing/classification without logging it.
+			fmt.Println("DNS_PACKET received=1")
 			var q dnsmessage.Message
 			if q.Unpack(b[:size]) != nil || len(q.Questions) != 1 {
+				continue
+			}
+			if wire, kind, handled := resolverFixture(q, false); handled {
+				fmt.Printf("DNS_RECEIPT kind=%s\n", kind)
+				if kind == "sender" {
+					bad := append([]byte(nil), wire...)
+					bad[len(bad)-1] = 99
+					if _, err := wrong.WriteTo(bad, src); err == nil {
+						fmt.Println("DNS_WRONG_SOURCE sent=1")
+					}
+				}
+				if len(wire) != 0 {
+					c.WriteTo(wire, src)
+				}
 				continue
 			}
 			response := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, Authoritative: true}, Questions: q.Questions}
@@ -374,7 +400,7 @@ func server(input, ready, advertise string, listenPort uint) error {
 	if err != nil {
 		return err
 	}
-	t, direct, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr(tunnelIP), netip.MustParseAddr(tunnelIP6)}, nil, 1420)
+	t, direct, err := netstack.CreateNetTUN([]netip.Addr{netip.MustParseAddr(tunnelIP), netip.MustParseAddr(tunnelIP6), netip.MustParseAddr(refusedIP)}, nil, 1420)
 	if err != nil {
 		return err
 	}
@@ -421,6 +447,11 @@ func server(input, ready, advertise string, listenPort uint) error {
 		return err
 	}
 	defer dns.Close()
+	alternativeDNS, err := serveAlternativeDNS(direct)
+	if err != nil {
+		return err
+	}
+	defer alternativeDNS.Close()
 	state, err := d.IpcGet()
 	if err != nil {
 		return errors.New("peer status unavailable")

@@ -2,6 +2,7 @@
 #include "internal/engine.hpp"
 #include "internal/runtime.hpp"
 #include "config.hpp"
+#include "dns.hpp"
 #include "datagram.hpp"
 #include <atomic>
 #include <limits>
@@ -28,6 +29,7 @@ struct Tunnel::Impl {
     std::atomic<std::uint64_t> active_calls{shut};
     std::atomic<Status> caller_failure{Status::closed};
     std::atomic<Status> gate_failure{Status::ok};
+    std::atomic<unsigned> resolver_calls{};
     ~Impl() { shutdown(); }
     static Status queued(void* context, Packet packet) noexcept {
         return static_cast<Impl*>(context)->owner.queue_transmit(std::move(packet));
@@ -190,11 +192,11 @@ Status Tunnel::begin_call() noexcept {
     }
     return Status::exhausted;
 }
-Status Tunnel::open_datagram(Endpoint destination, std::shared_ptr<Datagram>& out) noexcept {
+Status Tunnel::open_datagram(Endpoint destination, std::shared_ptr<Datagram>& out, bool wait_for_slot) noexcept {
     out.reset();
     const auto result = begin_call();
     if (result != Status::ok) return result;
-    const auto admitted = impl_->owner.open_datagram(destination, out, impl_->caller_failure);
+    const auto admitted = impl_->owner.open_datagram(destination, out, impl_->caller_failure, wait_for_slot);
     if (admitted != Status::ok) end_call();
     return admitted;
 }
@@ -203,6 +205,20 @@ Status Tunnel::datagram_stats(DatagramQueueStats& out) noexcept {
     const auto result = begin_call();
     if (result != Status::ok) return result;
     out = impl_->owner.datagram_stats(); end_call(); return Status::ok;
+}
+Status Tunnel::resolve_addresses(std::string_view text, AddressFamily family, Deadline deadline,
+                                std::span<Address> answers, std::size_t& count) noexcept {
+    count = 0;
+    if (!impl_ || !impl_->config) return Status::closed;
+    auto active = impl_->resolver_calls.load();
+    bool admitted = false;
+    for (unsigned attempt = 0; attempt < dns::maximum_lookups; ++attempt) {
+        if (active >= dns::maximum_lookups) return Status::exhausted;
+        if (impl_->resolver_calls.compare_exchange_weak(active, active + 1)) { admitted = true; break; }
+    }
+    if (!admitted) return Status::exhausted;
+    struct Call { std::atomic<unsigned>& count; ~Call() { count.fetch_sub(1); } } call{impl_->resolver_calls};
+    return dns::lookup(*this, impl_->config->view(), text, family, deadline, answers, count);
 }
 void Tunnel::end_call() noexcept {
     auto* state = impl_.get();

@@ -381,10 +381,11 @@ Status Owner::dial_stream(Endpoint destination, Deadline deadline, std::shared_p
 void Owner::cancel_streams() noexcept {
     if (impl_) { impl_->streams.cancel(); impl_->datagrams.cancel(); }
 }
-Status Owner::open_datagram(Endpoint destination, std::shared_ptr<Datagram>& out, const std::atomic<Status>& interrupted) noexcept {
+Status Owner::open_datagram(Endpoint destination, std::shared_ptr<Datagram>& out, const std::atomic<Status>& interrupted,
+                            bool wait_for_slot) noexcept {
     out.reset();
     if (!impl_ || impl_->stopping.load()) return Status::closed;
-    return impl_->datagrams.open(destination, out, interrupted);
+    return impl_->datagrams.open(destination, out, interrupted, wait_for_slot);
 }
 DatagramQueueStats Owner::datagram_stats() const noexcept { return impl_ ? impl_->datagrams.stats() : DatagramQueueStats{}; }
 Status Owner::queue_transmit(Packet packet) noexcept {

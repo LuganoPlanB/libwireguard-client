@@ -415,7 +415,8 @@ it as a pass or claim that its cause was fixed.
 The noisetun independent security review and lwIP TCP/DNS advisory gates in
 `dependencies.md` remain blocking. A successful synthetic lab cannot resolve
 them or establish production readiness. DNS here tests the server/reference
-fixture only; the library resolver remains deferred. The connected IPv4 UDP
+fixture only. The bounded library resolver now has its own controlled lane
+described below. The connected IPv4 UDP
 ownership lane in `tests/udp` extends this independent local peer with direct
 and routed UDP echo on port 7007 and wrong-source injection from port 7008.
 It sends no DNS queries. Its 24 checks across three MTUs require 27 exact peer
@@ -448,3 +449,47 @@ empty/boundary UDP receipts. Five blackhole cases deliberately withhold ICMP
 and require bounded API timeouts and close settlement. See `api.md` for the
 padding-aware provisioning rule; these controlled paths do not discover or
 qualify a remote deployment's PMTU.
+
+## Controlled library DNS transport
+
+The opt-in `resolver-inner-transport` test uses this same pinned independent
+WireGuard Go peer and gVisor inner UDP service. Rebuild the fixture with the
+current `tests/interop` sources, including `dns_lab.go`. Each run uses fresh
+keys and unique synthetic names; server logs retain only case labels and query
+counts. The resolver returns controlled A/AAAA and CNAME answers or malformed,
+wrong-question/transaction, NXDOMAIN, TC, cyclic and silent responses. A second
+inner UDP source port sends a deliberately different answer before the correct
+source reply. Exact returned bytes prove that the configured source won.
+Consecutive normal calls have no consumer retry. Controlled owner-initialization
+and slot holds check the original deadline, and 32 actual UDP contexts exercise
+resource exhaustion. Internal mutex retries publish no query; the twelve exact
+peer receipts detect duplicate DNS requests.
+
+The resolver counts every received packet before parsing/classification. The
+driver requires twelve total packets as well as twelve classified queries, and
+the client counts actual inner UDP sends across numeric/missing-resolver calls.
+Full returned address octets must match the independent fixture. These checks
+verify no numeric or
+missing-resolver query, and checks unchanged host route/resolver fingerprints.
+Client linker wrappers require exactly the two provisioned outer UDP lifetimes
+and zero host resolver calls. Both peer and consumer settle and synthetic
+credentials are removed on failure too. This is local functional transport
+coverage; independent egress and security qualification keep
+their separate gates. The upstream lwIP DNS app remains disabled.
+
+`resolver-candidate-policy` adds mixed A/AAAA answers with denied addresses,
+all-denied and short-output results, real hostname echoes in both families,
+and a real refusal followed by an allowed routed echo. The peer owns an extra
+inner address `10.77.0.4` with no echo listener, so its TCP stack returns the
+first candidate's reset. `10.77.0.5` is deliberately silent. A 200ms DNS delay
+then refusal/silent candidates exercises a 300ms shared budget; client linker
+observations require identical lookup/attempt deadlines and no third SYN.
+
+The peer returns a denied address on the second rebinding query. After close,
+the client reopens with resolver `10.77.0.1:55`, whose changed answer must be
+used for that same name. The old tunnel/stream cannot reach it, while the old
+stream's copied TLS identity remains readable. IPv4-only reopen denies IPv6
+before querying. All main/alternate resolver packets, classified query counts,
+six independent 4096-byte echo digests (including CNAME/original-identity), actual refused SYNs, inner packet
+destinations and outer socket/host-resolver observations must agree. These
+are memory-only lab routes and listeners, with no host configuration changes.
