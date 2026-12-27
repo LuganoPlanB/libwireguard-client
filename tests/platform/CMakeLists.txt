@@ -32,6 +32,9 @@ wgc_register_files(COMMON "${WGC_ROOT}/src/bind.hpp")
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/packets.cpp" "${WGC_ROOT}/src/packets_bridge.c"
   "${WGC_ROOT}/src/packets_bridge.h" "${WGC_ROOT}/src/owner.cpp")
 wgc_register_files(COMMON "${WGC_ROOT}/src/packets.hpp")
+wgc_register_files(COMMON "${WGC_ROOT}/src/tunnel.cpp" "${WGC_ROOT}/src/lifecycle_api.cpp")
+wgc_register_files(ADAPTER "${WGC_ROOT}/src/engine.cpp" "${WGC_ROOT}/src/engine_bridge.c"
+  "${WGC_ROOT}/src/engine_bridge.h")
 wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/udp.cpp")
 wgc_register_files(COMMON "${WGC_ROOT}/include/wireguard_client.h")
 set(WGC_TEST_FILES values.cpp fake_runtime.cpp fake_contract.cpp shared_contract.cpp
@@ -55,6 +58,18 @@ foreach(interface IN LISTS WGC_PRIVATE_INTERFACES)
   wgc_configure_cpp_target(interface_${interface} TEST)
   add_test(NAME portability-interface-${interface} COMMAND interface_${interface})
   set_tests_properties(portability-interface-${interface} PROPERTIES LABELS portability TIMEOUT 5)
+endforeach()
+
+foreach(language IN ITEMS c cpp)
+  set(engine_bridge_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_engine_bridge.${language}")
+  file(WRITE "${engine_bridge_source}" "#include \"engine_bridge.h\"\nint main(void) { return 0; }\n")
+  add_executable(interface_engine_bridge_${language} "${engine_bridge_source}")
+  target_include_directories(interface_engine_bridge_${language} PRIVATE "${WGC_ROOT}/src")
+  set_target_properties(interface_engine_bridge_${language} PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
+  target_compile_options(interface_engine_bridge_${language} PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Werror;-pedantic-errors>)
+  wgc_configure_cpp_target(interface_engine_bridge_${language} TEST)
+  add_test(NAME portability-interface-engine-bridge-${language} COMMAND interface_engine_bridge_${language})
+  set_tests_properties(portability-interface-engine-bridge-${language} PROPERTIES LABELS portability TIMEOUT 5)
 endforeach()
 
 # The snapshot header lives outside internal/; keep its consumer distinct from

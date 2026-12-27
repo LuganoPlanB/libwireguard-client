@@ -1,13 +1,14 @@
 # C ownership and operation contract
 
 The self-contained `include/wireguard_client.h` compiles as C17 and C++20.
-`wgc_error_name` and `wgc_config_validate` are implemented and exported. The former returns a
+`wgc_error_name`, `wgc_config_validate` and open/close/release/cancel/status
+are implemented and exported. The error-name function returns a
 static ASCII error name through a borrowed pointer; callers never free it.
 An unknown error clears that output and returns `WGC_INVALID`.
-The latter validates a bounded owned configuration copy, wipes it and returns;
+The validator checks a bounded owned configuration copy, wipes it and returns;
 it creates no tunnel and makes no readiness claim. A configured resolver must
 pass the same inner destination policy used for future flows.
-The transport operations below are a specification, compiled as C and C++
+The flow/resolver operations below are a specification, compiled as C and C++
 without linking. They are added to the public header only when implemented;
 there are no success stubs. Linux x86_64 is the only supported client target.
 The TCP, DNS and engine release gates in `dependencies.md` remain blocking.
@@ -113,6 +114,42 @@ void wgc_udp_release(wgc_datagram *flow);
 #endif
 ```
 
+Open currently accepts one IPv4 local address; IPv6 or dual-family owner setup
+returns unsupported before acquiring runtime resources. The numeric outer peer
+may use either family. All validated configuration, including keys, is copied
+before startup. Owner starts with the transmit gate closed; the checked outer
+UDP bind, configured device and required workers precede opening that gate and
+publishing the handle. A failed open unwinds acquired resources and publishes
+NULL, without fixture coordination.
+
+`wgc_tunnel_status` is exactly 40 bytes on the supported ABI. Existing state,
+terminal-error and byte-counter fields retain offsets 8, 12, 16 and 24.
+The appended uint32 `authenticated` (offset 32) is one after a successful
+handshake observed in this tunnel generation, otherwise zero; `reserved`
+(offset 36) is always zero. OPEN means local readiness, not authenticated
+connectivity. Authentication is historical, not a current reachability or
+liveness promise: a silent/wrong-key peer never sets it, and later network
+loss does not clear a prior handshake. Counters are the engine peer's sanitized
+TX/RX byte snapshot, including protocol overhead; they are not app-delivery
+acknowledgments. Close preserves the final available snapshot. Callers must
+provide the exact current size/version; the earlier 32-byte status layout,
+short/unknown sizes and unknown versions are rejected without any writes.
+
+Cancel closes transmit admission and wakes both engine adapters without freeing
+their contexts. It is sticky and appears as canceled in status; the caller must
+still close to join workers and release the process slot. Status and control
+calls serialize internally. Closed references may coexist with a new tunnel;
+status stays tied to their original snapshot. Release requires quiescent caller
+references and finishes cleanup when explicit close was omitted.
+Close serializes secret erasure with other control calls and releases the live
+process slot only after workers, owner state and owned keys are gone. A terminal
+transport error is retained through cancel and close, including unexpected
+closed from a live bind; deliberate cancellation remains a distinct sticky
+canceled result in status. Repeated close returns the same terminal error
+without repeating cleanup or key erasure. Closed handles retain status storage,
+with no tunnel descriptors, workers or keys. No automatic reconnect occurs;
+the host cancels/closes and explicitly opens a new validated configuration.
+
 Open reserves the sole live tunnel slot only for a fully validated configuration
 and publishes a handle only after complete startup. Close shuts admission,
 cancels outstanding calls, joins workers and releases transport resources;
@@ -141,7 +178,7 @@ other NULL handles return invalid. Release performs final close/abort if needed,
 but explicit close reports observable cleanup errors. Never reuse a released
 pointer, even to close again. No allocation is freed by a foreign allocator.
 
-## Ownership example (also compiled, never executed yet)
+## Ownership example (also compiled; flow calls remain deferred)
 
 The caller owns config storage, both returned references, and the payload.
 Write may accept only a prefix even when successful. The stream retains the

@@ -9,6 +9,7 @@ extern "C" {
 #include "lwip/ip4.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
+#include "lwip/priv/tcp_priv.h"
 #include "lwip/timeouts.h"
 #include <sodium.h>
 }
@@ -243,6 +244,14 @@ struct Owner::Impl {
                 sys_untimeout(timer, &value); value.active = false;
             }
             if (netif_active) {
+                // Every PCB and callback belongs to this generation. Abort on
+                // owner before removing its netif; cleanup output hits the
+                // closed tunnel gate. DNS/UDP are disabled at this milestone.
+                while (tcp_active_pcbs) tcp_abort(tcp_active_pcbs);
+                while (tcp_tw_pcbs) tcp_abort(tcp_tw_pcbs);
+                while (tcp_bound_pcbs) tcp_abort(tcp_bound_pcbs);
+                while (tcp_listen_pcbs.listen_pcbs)
+                    (void)tcp_close(reinterpret_cast<tcp_pcb*>(tcp_listen_pcbs.listen_pcbs));
                 netif_set_down(&interface); netif_set_link_down(&interface); netif_remove(&interface);
                 netif_active = false;
             }
@@ -299,6 +308,10 @@ void Owner::stop() noexcept {
     (void)impl_->wake.signal();
     const auto joined = impl_->thread.join();
     if (joined != Status::ok) { impl_->fail(joined); return; }
+    if (impl_->packets.vendor_ops()) {
+        const auto packet_status = impl_->packets.status();
+        if (packet_status != Status::ok) impl_->fail(packet_status);
+    }
     if (impl_->claimed) { stack_slot.clear(); impl_->claimed = false; }
 }
 Status Owner::post(OwnerCommand command) noexcept {
@@ -372,6 +385,9 @@ Status Owner::schedule(std::uint32_t milliseconds, std::uint64_t token) noexcept
 }
 bool Owner::on_stack_thread() noexcept { return stack_thread != nullptr; }
 Status Owner::status() const noexcept { return impl_ ? impl_->result.load() : Status::closed; }
+bool Owner::ready() const noexcept {
+    return impl_ && impl_->running.load() && !impl_->stopping.load() && impl_->result.load() == Status::ok;
+}
 OwnerStats Owner::stats() const noexcept {
     if (!impl_) return {};
     return {impl_->loops.load(),impl_->timer_checks.load(),impl_->waits.load(),impl_->wakes.load(),

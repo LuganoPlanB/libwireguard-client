@@ -81,6 +81,9 @@ typedef struct wgc_tunnel_status {
     wgc_error terminal_error;
     uint64_t transmitted_bytes;
     uint64_t received_bytes;
+    /* A successful handshake observed in this generation; not peer liveness. */
+    uint32_t authenticated;
+    uint32_t reserved;
 } wgc_tunnel_status;
 
 /* Implemented now: returns a static ASCII name borrowed for process lifetime.
@@ -93,6 +96,16 @@ wgc_error wgc_error_name(wgc_error code, const char **name);
  * crypto/entropy, performs networking, or retains caller storage. Own temporary
  * key copies are securely wiped before return. No transport readiness claim. */
 wgc_error wgc_config_validate(const wgc_config *config);
+
+/* Open publishes only after local startup. A silent peer may still be OPEN.
+ * Close is idempotent while the reference lives. Cancel is sticky; explicit
+ * close completes cleanup. Release never races another use; NULL is harmless.
+ * Status requires this exact size/version and preserves unknown layouts. */
+wgc_error wgc_open(const wgc_config *config, wgc_tunnel **out);
+wgc_error wgc_close(wgc_tunnel *tunnel);
+void wgc_release(wgc_tunnel *tunnel);
+wgc_error wgc_cancel(wgc_tunnel *tunnel);
+wgc_error wgc_status(wgc_tunnel *tunnel, wgc_tunnel_status *out);
 
 #ifdef __cplusplus
 }

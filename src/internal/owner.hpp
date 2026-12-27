@@ -43,6 +43,7 @@ public:
     [[nodiscard]] Status start(const ConfigView&, OwnerCallbacks) noexcept;
     [[nodiscard]] Status post(OwnerCommand command) noexcept;
     [[nodiscard]] Status status() const noexcept;
+    [[nodiscard]] bool ready() const noexcept;
     [[nodiscard]] OwnerStats stats() const noexcept;
     // Actor-only primitives for internal flow modules. They return denied from
     // other threads before any policy/stack access; no public raw-IP API exists.
