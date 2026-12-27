@@ -59,7 +59,7 @@ add_dependencies(wgc_noisetun wgc_sodium_build)
 set(WGC_LWIP_SOURCES
   src/core/init.c src/core/def.c src/core/inet_chksum.c src/core/ip.c
   src/core/mem.c src/core/memp.c src/core/netif.c src/core/pbuf.c src/core/sys.c
-  src/core/tcp.c src/core/tcp_in.c src/core/tcp_out.c src/core/timeouts.c
+  src/core/tcp.c src/core/tcp_in.c src/core/tcp_out.c src/core/timeouts.c src/core/udp.c
   src/core/ipv4/icmp.c src/core/ipv4/ip4.c src/core/ipv4/ip4_addr.c)
 list(TRANSFORM WGC_LWIP_SOURCES PREPEND "${lw}/")
 wgc_vendor_c_objects(wgc_lwip ${WGC_LWIP_SOURCES})

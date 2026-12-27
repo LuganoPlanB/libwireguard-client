@@ -388,6 +388,18 @@ func server(input, ready, advertise string, listenPort uint) error {
 		return err
 	}
 	defer rl.Close()
+	for _, service := range []struct {
+		net     *netstack.Net
+		address string
+	}{{direct, tunnelIP}, {routed, routedIP}} {
+		flows, err := serveUDP(service.net, service.address)
+		if err != nil {
+			return err
+		}
+		for _, flow := range flows {
+			defer flow.Close()
+		}
+	}
 	dns, err := serveDNS(direct)
 	if err != nil {
 		return err

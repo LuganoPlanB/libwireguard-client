@@ -10,6 +10,8 @@
 
 namespace wgc {
 class Stream;
+class Datagram;
+struct DatagramQueueStats;
 enum class FlowKind { stream, datagram };
 struct OwnerCallbacks {
     // Only on stack-owner thread, including timers/queued work. Always consumes
@@ -62,6 +64,8 @@ public:
     [[nodiscard]] Status dial(FlowKind, Endpoint, Deadline, FlowId& out) noexcept;
     [[nodiscard]] Status dial_stream(Endpoint, Deadline, std::shared_ptr<Stream>&, const std::atomic<Status>&) noexcept;
     void cancel_streams() noexcept;
+    [[nodiscard]] Status open_datagram(Endpoint, std::shared_ptr<Datagram>&, const std::atomic<Status>&) noexcept;
+    [[nodiscard]] DatagramQueueStats datagram_stats() const noexcept;
     [[nodiscard]] Status resolve(std::string_view name, AddressFamily,
                                  Deadline, FlowId& out) noexcept;
     [[nodiscard]] Status write(FlowId, std::span<const std::byte>) noexcept;

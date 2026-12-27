@@ -91,6 +91,15 @@ wgc_common_objects(wgc_stream_api "${CMAKE_CURRENT_SOURCE_DIR}/src/stream_api.cp
 target_include_directories(wgc_stream_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include")
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/stream.hpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/api_handles.hpp")
 target_link_libraries(wireguard-client PRIVATE wgc_stream wgc_stream_api)
+wgc_vendor_adapter_objects(wgc_datagram "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.cpp")
+target_include_directories(wgc_datagram PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.cpp"
+  PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
+wgc_common_objects(wgc_datagram_api "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram_api.cpp")
+target_include_directories(wgc_datagram_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include")
+wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.hpp")
+target_link_libraries(wireguard-client PRIVATE wgc_datagram wgc_datagram_api)
 wgc_common_objects(wgc_lifecycle_api "${CMAKE_CURRENT_SOURCE_DIR}/src/lifecycle_api.cpp")
 wgc_common_objects(wgc_tunnel "${CMAKE_CURRENT_SOURCE_DIR}/src/tunnel.cpp")
 wgc_vendor_adapter_objects(wgc_engine "${CMAKE_CURRENT_SOURCE_DIR}/src/engine.cpp")
@@ -125,6 +134,7 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/udp.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/vendor_driver.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind/vendor_driver.h")
 # The source inventory remains complete in production-only configurations.
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp/flow.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp/pressure.cpp")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/header.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/header.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/boundary_control.h"
@@ -151,6 +161,7 @@ if(BUILD_TESTING)
   add_subdirectory(tests/integration)
   add_subdirectory(tests/tcp)
   add_subdirectory(tests/interop)
+  add_subdirectory(tests/udp)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
@@ -158,5 +169,5 @@ wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")

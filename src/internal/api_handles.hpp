@@ -2,6 +2,7 @@
 #define WGC_INTERNAL_API_HANDLES_HPP
 #include "tunnel.hpp"
 #include "../stream.hpp"
+#include "../datagram.hpp"
 #include <atomic>
 struct wgc_tunnel {
     wgc::Tunnel tunnel;
@@ -14,5 +15,10 @@ struct wgc_stream {
     std::shared_ptr<wgc::Stream> stream;
     wgc_tunnel* parent{};
     ~wgc_stream();
+};
+struct wgc_datagram {
+    std::shared_ptr<wgc::Datagram> flow;
+    wgc_tunnel* parent{};
+    ~wgc_datagram();
 };
 #endif

@@ -413,6 +413,17 @@ it as a pass or claim that its cause was fixed.
 The noisetun independent security review and lwIP TCP/DNS advisory gates in
 `dependencies.md` remain blocking. A successful synthetic lab cannot resolve
 them or establish production readiness. DNS here tests the server/reference
-fixture only; the library resolver and UDP API remain deferred. IPv6, leakage,
+fixture only; the library resolver remains deferred. The connected IPv4 UDP
+ownership lane in `tests/udp` extends this independent local peer with direct
+and routed UDP echo on port 7007 and wrong-source injection from port 7008.
+It sends no DNS queries. Its 24 checks across three MTUs require 27 exact peer
+message receipts and 27 successful wrong-source transmissions; raw messages
+and keys are never logged. Additional UDP-first lanes use a fresh peer per MTU.
+The test-only UDP control service on port 7010 supplies deterministic loss,
+duplicates, reordering, bursts and delayed replies. Pressure/teardown tests
+keep a TCP echo progressing, observe blocked cancellation, reuse PCB addresses
+and reopen with fresh keys and a different outer peer while reusing an inner
+port. See `api.md` for the unavoidable freshness limit if an application instead
+reuses the same peer identity and exact tuple. IPv6, leakage,
 other operating systems and future mobile qualification still require the
 native checks documented in `porting.md`.

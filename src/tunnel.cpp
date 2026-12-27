@@ -2,6 +2,7 @@
 #include "internal/engine.hpp"
 #include "internal/runtime.hpp"
 #include "config.hpp"
+#include "datagram.hpp"
 #include <atomic>
 #include <limits>
 #include <new>
@@ -191,6 +192,20 @@ Status Tunnel::begin_call() noexcept {
         if (state->active_calls.compare_exchange_weak(current, current + 1)) return Status::ok;
     }
     return Status::exhausted;
+}
+Status Tunnel::open_datagram(Endpoint destination, std::shared_ptr<Datagram>& out) noexcept {
+    out.reset();
+    const auto result = begin_call();
+    if (result != Status::ok) return result;
+    const auto admitted = impl_->owner.open_datagram(destination, out, impl_->caller_failure);
+    if (admitted != Status::ok) end_call();
+    return admitted;
+}
+Status Tunnel::datagram_stats(DatagramQueueStats& out) noexcept {
+    out = {};
+    const auto result = begin_call();
+    if (result != Status::ok) return result;
+    out = impl_->owner.datagram_stats(); end_call(); return Status::ok;
 }
 void Tunnel::end_call() noexcept {
     auto* state = impl_.get();

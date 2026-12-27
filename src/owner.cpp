@@ -3,6 +3,7 @@
 #include "internal/lwip_clock.hpp"
 #include "packets.hpp"
 #include "stream.hpp"
+#include "datagram.hpp"
 #include "vendor_prefix.h"
 extern "C" {
 #include "lwip/init.h"
@@ -47,6 +48,7 @@ struct Owner::Impl {
     PacketPolicy policy;
     Packets packets;
     Streams streams;
+    Datagrams datagrams;
     std::array<Job, 256> jobs;
     std::array<Timer, 16> timers{};
     std::size_t job_count{}, job_bytes{};
@@ -214,6 +216,7 @@ struct Owner::Impl {
             Deadline stream_time;
             if (!now(stream_time)) break;
             deadline.nanoseconds = std::min(deadline.nanoseconds, streams.drive(stream_time).nanoseconds);
+            deadline.nanoseconds = std::min(deadline.nanoseconds, datagrams.drive(stream_time).nanoseconds);
             if (packets.status() != Status::ok) fail(packets.status());
             if (stopping.load() || !clock_ok()) break;
             ++timer_checks; sys_check_timeouts();
@@ -232,6 +235,7 @@ struct Owner::Impl {
     }
     void cleanup() noexcept {
         streams.stop(result.load() == Status::ok ? Status::cancelled : result.load());
+        datagrams.stop(result.load() == Status::ok ? Status::cancelled : result.load());
         for (std::size_t remaining = 0; remaining < jobs.size(); ++remaining) {
             OwnerCommand command;
             {
@@ -255,7 +259,7 @@ struct Owner::Impl {
             if (netif_active) {
                 // Every PCB and callback belongs to this generation. Abort on
                 // owner before removing its netif; cleanup output hits the
-                // closed tunnel gate. DNS/UDP are disabled at this milestone.
+                // closed tunnel gate. Datagrams detached their PCBs above.
                 while (tcp_active_pcbs) tcp_abort(tcp_active_pcbs);
                 while (tcp_tw_pcbs) tcp_abort(tcp_tw_pcbs);
                 while (tcp_bound_pcbs) tcp_abort(tcp_bound_pcbs);
@@ -301,6 +305,8 @@ Status Owner::start(const ConfigView& config, OwnerCallbacks callbacks) noexcept
         auto status = impl_->packets.initialize(config, impl_->policy, {Impl::signal, impl_.get()});
         if (status != Status::ok) { stop(); impl_.reset(); return status; }
         status = impl_->streams.initialize(config, impl_->policy, Impl::signal, impl_.get());
+        if (status != Status::ok) { stop(); impl_.reset(); return status; }
+        status = impl_->datagrams.initialize(config, impl_->policy, Impl::signal, impl_.get());
         if (status != Status::ok) { stop(); impl_.reset(); return status; }
         status = impl_->thread.start(Impl::entry, impl_.get());
         if (status != Status::ok) { stop(); impl_.reset(); return status; }
@@ -360,7 +366,15 @@ Status Owner::dial_stream(Endpoint destination, Deadline deadline, std::shared_p
     if (!impl_ || impl_->stopping.load()) return Status::closed;
     return impl_->streams.dial(destination, deadline, out, interrupted);
 }
-void Owner::cancel_streams() noexcept { if (impl_) impl_->streams.cancel(); }
+void Owner::cancel_streams() noexcept {
+    if (impl_) { impl_->streams.cancel(); impl_->datagrams.cancel(); }
+}
+Status Owner::open_datagram(Endpoint destination, std::shared_ptr<Datagram>& out, const std::atomic<Status>& interrupted) noexcept {
+    out.reset();
+    if (!impl_ || impl_->stopping.load()) return Status::closed;
+    return impl_->datagrams.open(destination, out, interrupted);
+}
+DatagramQueueStats Owner::datagram_stats() const noexcept { return impl_ ? impl_->datagrams.stats() : DatagramQueueStats{}; }
 Status Owner::queue_transmit(Packet packet) noexcept {
     if (!impl_ || stack_thread != impl_.get()) return Status::denied;
     return impl_->packets.transmit(std::move(packet));
