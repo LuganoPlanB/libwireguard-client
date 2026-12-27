@@ -8,9 +8,10 @@ An unknown error clears that output and returns `WGC_INVALID`.
 The validator checks a bounded owned configuration copy, wipes it and returns;
 it creates no tunnel and makes no readiness claim. A configured resolver must
 pass the same inner destination policy used for future flows.
-The flow/resolver operations below are a specification, compiled as C and C++
-without linking. They are added to the public header only when implemented;
-there are no success stubs. Linux x86_64 is the only supported client target.
+Numeric IPv4 TCP dial/read/write/shutdown-write/cancel/release are implemented.
+The remaining datagram and resolver signatures below remain a compile-only
+specification and enter the header with their implementations. Linux x86_64 is
+the only supported client target.
 The TCP, DNS and engine release gates in `dependencies.md` remain blocking.
 
 ## Values and failure results
@@ -68,7 +69,7 @@ storage, and has no partial result on failure. Too small an answer capacity
 returns too large and zero count. Capacity zero is invalid. Results require
 destination policy checks again at dial/send; an answer grants no permission.
 
-## Deferred signatures (compile-only specification)
+## Operation signatures (remaining deferred calls are compile-only)
 
 Timeouts are relative unsigned monotonic nanoseconds measured from call entry.
 Zero checks ready state once and never waits; UINT64_MAX is the largest finite
@@ -157,13 +158,22 @@ it is idempotent on a live closed handle and returns the terminal cleanup error
 if any. That error cannot justify fallback. Status remains available until
 release. Closed tunnel references can coexist with a new live tunnel but cannot
 reach it. Flow handles retain their parent internally until flow release.
+Tunnel release always performs close, even while flow references retain its
+storage. It joins workers, wipes keys and frees the process slot before returning;
+retained streams then return closed and retain only their closed parent storage.
 Tunnel close invalidates their operations and wakes waiters; their storage
 remains valid until their own release. Flow cancel is sticky and aborts both
 directions, wakes waiters and prevents new operations. Tunnel cancel requests
 sticky cancellation of all pending/new work; explicit close completes cleanup.
 Shutdown-write orders FIN after accepted bytes and preserves stream reads;
-it is idempotent after success. A timeout does not retract already accepted
-bytes. Each UDP flow has one immutable checked remote tuple and one ephemeral
+it shares write-direction admission and is idempotent after success. The first
+queue-locked request permanently rejects later writes, even if its wait times
+out; retry shutdown-write to observe completion. A zero/finite timeout before
+queue admission records no request. Success means FIN entered the stack send
+queue behind all accepted bytes, not that the peer acknowledged it. Deferred
+allocation retries on sent/poll or the stack close-pending timer. Cancellation
+or reset wins before a ready observation and wakes either direction. A timeout
+does not retract already accepted bytes or an admitted half-close request. Each UDP flow has one immutable checked remote tuple and one ephemeral
 inner port; it accepts replies only from that tuple. It is not a listener.
 Send uses that tuple and always enforces the inner policy.
 
@@ -178,7 +188,7 @@ other NULL handles return invalid. Release performs final close/abort if needed,
 but explicit close reports observable cleanup errors. Never reuse a released
 pointer, even to close again. No allocation is freed by a foreign allocator.
 
-## Ownership example (also compiled; flow calls remain deferred)
+## Ownership example (also compiled)
 
 The caller owns config storage, both returned references, and the payload.
 Write may accept only a prefix even when successful. The stream retains the
@@ -221,6 +231,70 @@ no UI thread or global process hooks are required. Future platform qualification
 is described in `porting.md`; native peer/leak evidence is still required.
 
 ## C++ failure containment
+
+Dial atomically pins its tunnel generation without taking the control mutex.
+Slot admission uses nonwaiting mutex attempts and one-millisecond event retries
+capped by the original deadline. Close/cancel is checked before each retry, and
+expired requests publish no new owner work. Completion expiry uses atomic state
+transitions without acquiring a stream mutex, including after an expired wait.
+Numeric TCP uses one owner-created/bound PCB per admitted dial. A handle is
+published only after the actual connected callback. Refusal/reset, cancellation,
+close and the original absolute deadline publish NULL. `tcp_err` is treated as
+notification of an already freed PCB. IPv6 returns unsupported; excluded IPv4
+returns denied before any PCB or inner traffic. Host TCP is never attempted.
+Dial has one atomic outcome. The connected callback samples the original
+monotonic deadline before marking readiness; a callback observed at or after
+expiry cannot succeed. Timeout may claim a pending dial, while on-time readiness
+wins over timeout. Cancellation/error may claim pending or unpublished readiness.
+The dialing caller publishes success with one atomic transition; whichever
+final transition wins is immutable. Cancellation that wins before publication
+therefore cannot be followed by successful dial completion.
+Each tunnel generation budgets 32 stream contexts, including connecting, live
+and retained canceled/reset/closed handles. Retirement detaches the PCB on owner
+but keeps the context's slot charged until its caller reference is released.
+That final release permits reuse at the next dial without an owner timer;
+unpublished failures that never started a PCB are reclaimed at admission too.
+Failures with a started PCB use the explicit owner wake and cannot be reclaimed
+before their callbacks/permission metadata are retired. Each context has a 16KiB receive ring
+and a 4096-byte owned write ring: aggregate stream payload storage is at most
+512KiB receive plus 128KiB write, separate from metadata, packet queues and
+lwIP's fixed pools. The stack has 32 TCP PCBs, 48 TCP segment slots and a 64KiB
+heap; these shared limits may cause pressure before the stream storage fills.
+Write success commits a copied prefix to that ring, rather than promising stack
+acceptance or peer delivery. Owner drains a bounded prefix by available send
+space and retries ERR_MEM only after sent/poll callbacks or newly queued data.
+Zero-time writes inspect queue readiness without waiting for owner/control or a
+held queue mutex. A full/busy queue reports timeout with zero transferred bytes;
+timed calls keep their original deadline while waiting for queue space or its
+mutex. Reads use the same nonwaiting, deadline-capped queue-lock acquisition,
+including reinspection after a wait expires, and leave the buffer unchanged on
+a zero-transfer failure. Cancellation is observed before the atomic prefix-ownership commit;
+ready queue space wins over timeout at that observation. No owner-side request
+survives a timed-out write and accepts its bytes later. Received pbufs are refused intact
+when storage is unavailable. After local half-close, closing payload is instead
+retained in an owner-held pbuf chain bounded by the effective receive window
+and fixed vendor pools, so PCB retirement cannot discard it. EOF waits for
+that payload to enter the receive ring and drain. Only consumed bytes receive
+`tcp_recved` credit.
+Incoming IP uses the independent fixed RX pbuf pool so a full TCP TX heap
+cannot starve reception of ACKs. This does not enlarge the configured heap,
+stream rings or vendor pools.
+Each context also retains fixed implementation metadata, a private mutex/clock,
+three event owners and one cancellation owner until its storage is released.
+Linux therefore budgets at most 128 retained stream wake descriptors per
+generation. At most 32 concurrent factories may wait for a contended slot
+mutex; each owns two temporary wake descriptors until it returns, for a further
+64 bounded descriptors. Further contending factories return resource exhaustion.
+Retained references to a closed generation keep that generation's charged
+storage; a newly opened generation has its own budget. Stream release requests
+owner-side abort and drops its reference. Retained closed flows cannot reach a new tunnel generation. The
+`examples/numeric_echo.c` embedding function exercises the implemented public
+calls against a separately provisioned 10.77.0.1:8079 peer.
+The public half-close queues FIN behind accepted writes. EOF remains distinct
+from reset, and buffered payload drains before orderly EOF.
+Functional pressure/reordering/retransmission coverage and the explicit
+`TCP_QUEUE_OOSEQ=0` profile do not resolve the TCP security qualification block
+in `dependencies.md`.
 
 The real C entry calls the private `boundary::call` guard around its separately
 linked operation. `std::bad_alloc` (including derived allocation failures)

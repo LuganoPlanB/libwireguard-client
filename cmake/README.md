@@ -45,26 +45,29 @@ The explicit object targets select 23 noisetun and 16 lwIP C17 files. They omit
 standard bind, OS TUN, fd cancellation, UAPI, test channels, daemon and fixture
 programs, optional crypto backends and all lwIP application modules. The port
 disables sockets, netconn, ARP, Ethernet, DHCP, multicast discovery, DNS, IPv6,
-UDP, fragmentation and forwarding. TCP is compiled for later integration; the
+UDP, fragmentation and forwarding. Numeric IPv4 TCP is integrated; the
 known TCP advisory and all release blocks in `docs/dependencies.md` still apply.
-This step does not run network traffic or establish production readiness.
+The local functional TCP lane does not establish production readiness.
 
 All vendor compiler definitions/includes remain private. Linux primitives use
 the existing backend factory; every owned source/header is registered with the
 portability checks. The standalone `tests/platform` suite remains the full
 portable/runtime regression lane. Dependency objects are not yet a distributable
 SDK; the initial public types/error-name ABI is in `include/wireguard_client.h`.
-Lifecycle exports are implemented; flow/resolver operations and relocatable
-installation follow later.
+Lifecycle and numeric TCP dial/read/write/cancel/release exports are implemented.
+TCP write half-close is exported with stream I/O. Datagram/resolver operations
+and relocatable installation follow
+later.
 
 ## Static archive and namespace
 
 The `wireguard-client` STATIC target produces `libwireguard-client.a`, containing
-nineteen distinct relocatable ELF members: `vendor.o`, `clock.o`, `runtime.cpp.o`,
+twenty-one distinct relocatable ELF members: `vendor.o`, `clock.o`, `runtime.cpp.o`,
 `api.cpp.o`, `api_operation.cpp.o`, `config.cpp.o`, `config_backend.cpp.o`,
 `policy.cpp.o`, `packet_validation.cpp.o`, `udp.cpp.o`, `bind.cpp.o`,
 `bind_bridge.c.o`, `packets.cpp.o`, `packets_bridge.c.o`, `owner.cpp.o`,
-`lifecycle_api.cpp.o`, `tunnel.cpp.o`, `engine.cpp.o` and `engine_bridge.c.o`.
+`lifecycle_api.cpp.o`, `tunnel.cpp.o`, `engine.cpp.o`, `engine_bridge.c.o`,
+`stream.cpp.o` and `stream_api.cpp.o`.
 The API/config objects implement the error-name and validation queries documented in
 `docs/api.md`. GNU `ld -r --whole-archive` absorbs every object in the locked
 sodium archive together with the explicit noisetun/lwIP objects. This retains

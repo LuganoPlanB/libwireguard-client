@@ -3,11 +3,13 @@
 #include "config.hpp"
 #include "packet.hpp"
 #include <memory>
+#include <atomic>
 #include <limits>
 #include <span>
 #include <string_view>
 
 namespace wgc {
+class Stream;
 enum class FlowKind { stream, datagram };
 struct OwnerCallbacks {
     // Only on stack-owner thread, including timers/queued work. Always consumes
@@ -58,6 +60,8 @@ public:
     // Caller threads: copy borrowed input before returning, enqueue in order.
     // Dial and resolve apply policy before issuing any inner traffic.
     [[nodiscard]] Status dial(FlowKind, Endpoint, Deadline, FlowId& out) noexcept;
+    [[nodiscard]] Status dial_stream(Endpoint, Deadline, std::shared_ptr<Stream>&, const std::atomic<Status>&) noexcept;
+    void cancel_streams() noexcept;
     [[nodiscard]] Status resolve(std::string_view name, AddressFamily,
                                  Deadline, FlowId& out) noexcept;
     [[nodiscard]] Status write(FlowId, std::span<const std::byte>) noexcept;

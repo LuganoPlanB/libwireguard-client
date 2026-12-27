@@ -1,12 +1,10 @@
 #include "wireguard_client.h"
 #include "internal/api_boundary.hpp"
 #include "internal/tunnel.hpp"
+#include "internal/api_handles.hpp"
 #include "config.hpp"
 #include <cstring>
 
-struct wgc_tunnel {
-    wgc::Tunnel tunnel;
-};
 namespace {
 wgc_error map(wgc::Status value) noexcept {
     using wgc::Status;
@@ -45,7 +43,8 @@ extern "C" wgc_error wgc_close(wgc_tunnel* tunnel) {
 }
 extern "C" void wgc_release(wgc_tunnel* tunnel) {
     // All owning destructors are nonthrowing; release never overlaps use.
-    delete tunnel;
+    if (tunnel) (void)tunnel->tunnel.close();
+    wgc_tunnel_drop(tunnel);
 }
 extern "C" wgc_error wgc_cancel(wgc_tunnel* tunnel) {
     return wgc::boundary::call([&] { return tunnel ? map(tunnel->tunnel.cancel()) : WGC_INVALID; }, []() noexcept {});

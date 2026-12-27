@@ -107,6 +107,19 @@ void wgc_release(wgc_tunnel *tunnel);
 wgc_error wgc_cancel(wgc_tunnel *tunnel);
 wgc_error wgc_status(wgc_tunnel *tunnel, wgc_tunnel_status *out);
 
+/* Numeric IPv4 TCP through the tunnel only. One read and one write may
+ * overlap. Positive partial counts transfer ownership of exactly that prefix.
+ * Timeouts are relative monotonic nanoseconds; zero never waits. Cancel is
+ * sticky. Release requires quiescent callers and aborts the connection. */
+wgc_error wgc_dial(wgc_tunnel *, const wgc_endpoint *, uint64_t timeout_ns, wgc_stream **out);
+wgc_error wgc_read(wgc_stream *, void *, size_t capacity, size_t *count, uint64_t timeout_ns);
+wgc_error wgc_write(wgc_stream *, const void *, size_t size, size_t *count, uint64_t timeout_ns);
+/* Admitted half-close is irreversible even on timeout; success queues FIN
+ * behind accepted bytes. Shares writer admission; reads remain available. */
+wgc_error wgc_shutdown_write(wgc_stream *, uint64_t timeout_ns);
+wgc_error wgc_stream_cancel(wgc_stream *);
+void wgc_stream_release(wgc_stream *);
+
 #ifdef __cplusplus
 }
 #endif

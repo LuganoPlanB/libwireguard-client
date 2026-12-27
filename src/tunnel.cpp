@@ -23,7 +23,9 @@ struct Tunnel::Impl {
     // One word linearizes admission with close. Only the owner submits, and
     // CAS makes one attempt: no blocking gate lock, retry loop or allocation.
     std::atomic<std::uint64_t> admission{shut};
-    bool claimed{}, closed{}, owner_started{}, engine_started{};
+    bool claimed{}, closed{}, closing{}, owner_started{}, engine_started{};
+    std::atomic<std::uint64_t> active_calls{shut};
+    std::atomic<Status> caller_failure{Status::closed};
     std::atomic<Status> gate_failure{Status::ok};
     ~Impl() { shutdown(); }
     static Status queued(void* context, Packet packet) noexcept {
@@ -83,7 +85,21 @@ struct Tunnel::Impl {
     }
     void shutdown() noexcept {
         if (closed) return;
-        capture(); close_gate();
+        closing = true;
+        caller_failure.store(Status::closed); active_calls.fetch_or(shut);
+        capture(); close_gate(); owner.cancel_streams();
+        while (active_calls.load() & ~shut) {
+            Deadline now;
+            auto status = gate_clock.now(now);
+            if (status == Status::ok) {
+                constexpr std::uint64_t interval = 10000000;
+                constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+                status = drained.wait({now.nanoseconds > maximum - interval ? maximum : now.nanoseconds + interval}, drain_wait);
+            }
+            if (status != Status::ok && status != Status::timed_out) {
+                latch(status); owner.stop();
+            }
+        }
         latch(engine.stop()); owner.stop();
         if (owner_started) latch(owner.status());
         latch(gate_failure.load());
@@ -122,6 +138,7 @@ Status Tunnel::open(std::unique_ptr<ConfigSnapshot> snapshot) noexcept {
         if (status != Status::ok) return status;
         if (!next->owner.ready()) return Status::closed;
         next->admission.store(0);
+        next->caller_failure.store(Status::ok); next->active_calls.store(0);
         impl_ = std::move(next); return Status::ok;
     } catch (const std::bad_alloc&) {
         if (claimed) { snapshot.reset(); tunnel_slot.clear(); }
@@ -148,7 +165,42 @@ Status Tunnel::cancel() noexcept {
     if (result != Status::ok) return result;
     if (impl_->closed) return Status::closed;
     impl_->capture(); impl_->snapshot.cancelled = true;
-    impl_->close_gate(); impl_->engine.cancel(); return Status::ok;
+    impl_->caller_failure.store(Status::cancelled); impl_->active_calls.fetch_or(Impl::shut);
+    impl_->close_gate(); impl_->engine.cancel(); impl_->owner.cancel_streams(); return Status::ok;
+}
+Status Tunnel::dial_stream(Endpoint destination, Deadline deadline, std::shared_ptr<Stream>& out) noexcept {
+    out.reset();
+    // Pin owner/resources using the same atomic admission as stream IO. Dial
+    // never holds control while waiting for owner slots or network readiness.
+    const auto result = begin_call();
+    if (result != Status::ok) return result;
+    const auto admitted = impl_->owner.dial_stream(destination, deadline, out, impl_->caller_failure);
+    if (admitted != Status::ok) end_call();
+    return admitted;
+}
+Status Tunnel::begin_call() noexcept {
+    if (!impl_) return Status::closed;
+    auto* state = impl_.get();
+    // One atomic admission step does not wait behind close/control or another
+    // stream. Rejected calls touch only retained atomic storage, never events,
+    // owner state or resources that close can already have released.
+    auto current = state->active_calls.load();
+    for (unsigned attempt = 0; attempt < 32; ++attempt) {
+        if (current & Impl::shut) return state->caller_failure.load();
+        if (current == Impl::shut - 1) return Status::exhausted;
+        if (state->active_calls.compare_exchange_weak(current, current + 1)) return Status::ok;
+    }
+    return Status::exhausted;
+}
+void Tunnel::end_call() noexcept {
+    auto* state = impl_.get();
+    if (!state) return;
+    // Keep resources pinned through the notification. The decrement is the
+    // final shared access; shutdown may destroy events as soon as it sees zero.
+    // A notification consumed before this decrement is covered by its bounded
+    // ten-millisecond count recheck.
+    (void)state->drained.signal();
+    state->active_calls.fetch_sub(1);
 }
 Status Tunnel::close() noexcept {
     if (Owner::on_stack_thread()) return Status::invalid_argument;

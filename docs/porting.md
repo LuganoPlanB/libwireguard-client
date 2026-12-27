@@ -894,6 +894,126 @@ All security/release blocks in `dependencies.md` remain in force.
 
 ## Teardown and generation qualification
 
+The numeric TCP adapter `src/stream.cpp` owns every PCB operation and callback
+on the stack owner. Its portable `stream.hpp` exposes only counted borrowed
+buffers, absolute deadlines and retained private storage. The C entries in
+`stream_api.cpp` retain the tunnel reference through flow release; close detaches
+callbacks, aborts PCBs and retires packet permissions before destroying owner
+state. Error callbacks clear the already freed PCB. Read/write/dial waiters use
+separate portable events and sticky terminal state. At most 32 contexts each
+hold a 16KiB receive ring and a 4096-byte owned write ring. Only consumed receive
+bytes are credited. Owner contention schedules a one-millisecond retry only
+while a caller holds stream/admission state; idle streams add no polling tick.
+Dial uses atomic counted admission to pin its owner generation without holding
+control. Stream-slot admission retries a nonwaiting mutex attempt on private
+one-millisecond waits capped by the original deadline. At most 32 factories
+may own these temporary waits (64 additional Linux wake descriptors); a further
+contender reports resource exhaustion. Wake owners close before their admission
+permit is reused. A 33-caller held-owner test checks exact resource/cancel/NULL
+outcomes and descriptor return before releasing the owner. Parent interruption is
+checked on each retry and through dial completion; expiry never reacquires the
+stream mutex held by owner callbacks. Zero/50ms regressions hold status control,
+owner slots and tcp_connect stream locks, release an already-expired native
+wait while the owner remains held, interrupt retries with close/cancel and
+verify NULL failure outputs plus clean retry/new-generation admission.
+Tunnel admission counts each dial/read/write through result publication. Close
+rejects new calls, cancels streams and waits for admitted calls before teardown;
+an observed held result verifies that close cannot return ahead of settlement.
+The final call notification precedes the final active-count decrement, so close
+cannot reset its event while a completing call still uses it. A held notification
+regression exercises that exact order. Connected callbacks check their original
+deadline before publishing readiness; one atomic dial outcome serializes expiry,
+cancel/error and success publication. Tests hold the callback across expiry or
+cancellation and hold on-time readiness before cancellation, then release and
+settle every actor, require NULL failure outputs and recover more than 32 slots.
+Tunnel release closes runtime resources immediately; retained stream references
+preserve their bounded closed contexts and parent storage and cannot prevent a
+new generation opening. Each generation keeps at most 32 contexts charged,
+including retained canceled/reset handles: 640KiB of payload rings, fixed
+metadata/mutex/clock owners and 128 Linux wake descriptors. Owner detaches PCBs
+on retirement; it does not recycle a retained context's slot. Final reference
+release makes a retired slot reclaimable at the next dial without timer work.
+Unpublished failures with no started PCB can also be reclaimed directly; any
+started PCB/callback/permission cleanup remains owner-only and is explicitly
+woken. Tests freeze owner outside stack/timer work, release a charged terminal
+handle and exercise 64 unpublished failures in that same slot before resuming
+owner. Canceled and reset variants both exceed 32 lifetime successes with a
+fixed descriptor/resource count and reject further retained allocation.
+Successful writes copy an exact positive prefix at caller admission; failed
+writes leave no pending owner acceptance. Queue/control admission does not wait
+behind a held internal control mutex. Queue-lock contention uses nonwaiting
+attempts and finite one-millisecond event waits capped by the original deadline.
+Read and write use the same acquisition path before inspection and after an
+expired wait; neither can block behind a held caller/owner queue mutex. Held
+writer, owner and post-timeout read cases verify zero/50ms/cancel outcomes with
+untouched output buffers; the actual retained-pbuf refusal proof remains separate.
+Cancellation publishes its sticky state and wakes callers without waiting for
+the queue lock; a successful atomic ready observation commits the prefix before
+any later cancellation. Incoming IP pbufs use the fixed RX pool independently
+of the 64KiB TX heap.
+Heap-backed RX can drop ACKs/data when 32 queued TCP writers fill that heap,
+so outgoing packets alone use PBUF_RAM. A controlled test fills the actual
+heap, proves an ACK-sized RAM allocation fails, and processes a payload through
+PBUF_POOL before freeing the pressure. The aggregate lane stages 4096 bytes
+with a distinct pattern on each of 32 streams, observes ERR_MEM on every flow,
+and releases all writes
+together, verifies exact per-stream data/credit and rejects duplicate trailing
+bytes. Both sequential and 32-concurrent-reader variants retain their 12s call
+budgets and 180s watchdog; test-only counters expose RX allocation drops and
+peer queue/refusal/backoff state.
+Owner splits queued bytes by actual send space, copies
+into lwIP, and rearms a refused write through sent/poll callbacks. Ordinary data
+progress signals only the affected read/write event; terminal failure wakes all.
+Private payload-free snapshots count accepted/submitted/received/consumed/credited
+bytes, peaks, refusals and memory pressure. At most 32 streams own 640KiB of
+payload rings in total; fixed vendor pools remain an additional shared bound.
+The focused flow lane starts two numeric dials together; the peer holds its first
+SYN-ACK until a distinct second client tuple arrives, then releases both before
+two simultaneous 2MiB patterned echoes or the small-window case. Other cases exercise a slow
+1MiB reader plus an independent 64KiB probe, real 4096-byte Linux UDP buffers
+with a test peer advertising 512-byte windows, forced tcp_write ERR_MEM,
+short/zero/timed writes, same-direction busy, held queue/control mutexes,
+and all 32 occupied stream slots. Fairness requires the effective TCP receive
+window (10880 bytes, smaller than the physical 16KiB ring) to be full, with zero
+application consumption/credit, full queued writes and an observed zero TCP
+window before the independent probe. During-probe samples verify that receive
+window and credit remain stalled while the other flow completes within 8s.
+Receive contention retains the exact pbuf,
+retries it through lwIP and credits only consumed bytes; the regression checks
+that retained buffer is freed once. Test-only holds always release before joins.
+The standalone portability project isolates the new stream and handle headers,
+including its testing-OFF compilation lane. The `streams` lane uses a separate
+unprivileged loopback peer process with ephemeral keys and the public C echo
+example, without the Unix fixture runner. It checks connect failures, in-flight
+cancel/close, parent retention, exact 4096-byte comparisons and engine counters.
+Reordered traffic uses an observed peer-side packet hold/release and actual TCP
+retransmission. The explicit `TCP_QUEUE_OOSEQ=0` functional profile drops out-of-
+order segments; it is not security qualification or resolution of any release
+block. The close-direction lane exercises separate null-pbuf FIN under a held
+reader mutex, FIN with retained trailing payload, buffered reads before EOF,
+queued write-before-FIN ordering, explicit ERR_MEM and native TF_CLOSEPEND
+retries, crossing FINs, reset, interrupted reads/half-close and parent close.
+Null-pbuf EOF publishes atomically without acquiring the receive queue lock.
+After TX half-close, an occupied queue lock transfers closing payload pbufs
+to a bounded owner-held chain instead of leaving them in lwIP refused_data:
+a FIN ACK can retire that PCB before lwIP retries refused data. EOF is hidden
+until the chain is copied into the receive ring, and pbufs are freed exactly
+once without premature credit. Uncredited payload is bounded by the effective
+receive window and fixed vendor pools, in addition to the stated ring storage.
+Existing pre-shutdown refused_data must drain before local FIN is enqueued.
+A half-close shares writer admission; its admitted request remains irreversible
+after a timeout, while success means FIN was queued, without waiting for ACK.
+LAST_ACK retirement reports ERR_CLSD, clears the already-freed PCB token and
+preserves orderly EOF/buffered payload. Before any later PCB access, the owner
+validates its address and callback argument against live active/TIME_WAIT lists.
+New/bound CLOSED PCBs have no timer and remain directly owned until connect.
+TIME_WAIT callbacks are detached; its argument remains only an identity marker
+while the manager retains charged stream state. Cancel/stop removes that PCB
+before state release. Silent timer/allocator retirement is detected without
+dereferencing a stale token. A controlled owner-thread test runs actual slow
+timers through TIME_WAIT expiry before the next drive and then dials again;
+retained handles continue to report EOF and cannot reach a new connection.
+
 Transmit admission and its active count share one atomic word. Submit makes
 one CAS attempt and uses the packet ring's try-lock path, without a blocking
 gate mutex. Close atomically shuts admission, then waits for admitted submits.

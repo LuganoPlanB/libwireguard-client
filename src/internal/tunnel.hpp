@@ -26,6 +26,11 @@ public:
     [[nodiscard]] Status status(TunnelStatus&) noexcept;
     [[nodiscard]] Status cancel() noexcept;
     [[nodiscard]] Status dial(FlowKind, Endpoint, Deadline, FlowId& out) noexcept;
+    [[nodiscard]] Status dial_stream(Endpoint, Deadline, std::shared_ptr<Stream>&) noexcept;
+    // C facade admission. Successful dial_stream also admits one call; its
+    // caller must end_call after publishing the final result/output.
+    [[nodiscard]] Status begin_call() noexcept;
+    void end_call() noexcept;
     [[nodiscard]] Status resolve(std::string_view, AddressFamily, Deadline, FlowId& out) noexcept;
     [[nodiscard]] Status write(FlowId, std::span<const std::byte>) noexcept;
     [[nodiscard]] Status read(FlowId, std::span<std::byte>, std::size_t& count) noexcept;

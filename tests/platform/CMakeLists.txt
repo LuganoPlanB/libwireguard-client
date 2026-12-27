@@ -33,6 +33,8 @@ wgc_register_files(ADAPTER "${WGC_ROOT}/src/packets.cpp" "${WGC_ROOT}/src/packet
   "${WGC_ROOT}/src/packets_bridge.h" "${WGC_ROOT}/src/owner.cpp")
 wgc_register_files(COMMON "${WGC_ROOT}/src/packets.hpp")
 wgc_register_files(COMMON "${WGC_ROOT}/src/tunnel.cpp" "${WGC_ROOT}/src/lifecycle_api.cpp")
+wgc_register_files(COMMON "${WGC_ROOT}/src/stream_api.cpp" "${WGC_ROOT}/src/stream.hpp")
+wgc_register_files(ADAPTER "${WGC_ROOT}/src/stream.cpp")
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/engine.cpp" "${WGC_ROOT}/src/engine_bridge.c"
   "${WGC_ROOT}/src/engine_bridge.h")
 wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/udp.cpp")
@@ -46,7 +48,7 @@ endforeach()
 wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/runtime.cpp"
   "${WGC_ROOT}/src/platform/linux/native.hpp")
 # Explicit registration; each header is the first and only project include.
-set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime lwip_clock
+set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime lwip_clock api_handles
   api_boundary api_operation config_backend)
 wgc_register_files(ADAPTER "${WGC_ROOT}/src/internal/lwip_clock.cpp")
 foreach(interface IN LISTS WGC_PRIVATE_INTERFACES)
@@ -59,6 +61,14 @@ foreach(interface IN LISTS WGC_PRIVATE_INTERFACES)
   add_test(NAME portability-interface-${interface} COMMAND interface_${interface})
   set_tests_properties(portability-interface-${interface} PROPERTIES LABELS portability TIMEOUT 5)
 endforeach()
+
+set(stream_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_stream.cpp")
+file(WRITE "${stream_source}" "#include \"stream.hpp\"\nint main() { return 0; }\n")
+add_executable(interface_stream "${stream_source}")
+target_include_directories(interface_stream PRIVATE "${WGC_ROOT}/src")
+wgc_configure_cpp_target(interface_stream TEST)
+add_test(NAME portability-interface-stream COMMAND interface_stream)
+set_tests_properties(portability-interface-stream PROPERTIES LABELS portability TIMEOUT 5)
 
 foreach(language IN ITEMS c cpp)
   set(engine_bridge_source "${CMAKE_CURRENT_BINARY_DIR}/isolate_engine_bridge.${language}")

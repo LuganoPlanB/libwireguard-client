@@ -2,6 +2,7 @@
 #include "internal/runtime.hpp"
 #include "internal/lwip_clock.hpp"
 #include "packets.hpp"
+#include "stream.hpp"
 #include "vendor_prefix.h"
 extern "C" {
 #include "lwip/init.h"
@@ -45,6 +46,7 @@ struct Owner::Impl {
     platform::Clock clock;
     PacketPolicy policy;
     Packets packets;
+    Streams streams;
     std::array<Job, 256> jobs;
     std::array<Timer, 16> timers{};
     std::size_t job_count{}, job_bytes{};
@@ -166,7 +168,10 @@ struct Owner::Impl {
             if (status == Status::exhausted || status == Status::closed) return false;
             if (status != Status::ok) { ++input_drops; continue; }
             if ((std::to_integer<unsigned>(data[0]) >> 4) != 4) { ++input_drops; continue; }
-            auto* packet = pbuf_alloc(PBUF_RAW, static_cast<u16_t>(size), PBUF_RAM);
+            // RX must remain possible when queued TCP sends fill MEM_SIZE.
+            // Its independent fixed pool reserves space for ACKs/progress;
+            // outgoing packets continue to use the ordinary PBUF_RAM heap.
+            auto* packet = pbuf_alloc(PBUF_RAW, static_cast<u16_t>(size), PBUF_POOL);
             if (!packet) { ++input_drops; continue; }
             if (pbuf_take(packet, data.data(), static_cast<u16_t>(size)) != ERR_OK) {
                 pbuf_free(packet); ++input_drops; continue;
@@ -206,6 +211,9 @@ struct Owner::Impl {
             bool commands_ready{};
             auto deadline = drain_commands(commands_ready);
             const bool input_ready = drain_input();
+            Deadline stream_time;
+            if (!now(stream_time)) break;
+            deadline.nanoseconds = std::min(deadline.nanoseconds, streams.drive(stream_time).nanoseconds);
             if (packets.status() != Status::ok) fail(packets.status());
             if (stopping.load() || !clock_ok()) break;
             ++timer_checks; sys_check_timeouts();
@@ -223,6 +231,7 @@ struct Owner::Impl {
         }
     }
     void cleanup() noexcept {
+        streams.stop(result.load() == Status::ok ? Status::cancelled : result.load());
         for (std::size_t remaining = 0; remaining < jobs.size(); ++remaining) {
             OwnerCommand command;
             {
@@ -291,6 +300,8 @@ Status Owner::start(const ConfigView& config, OwnerCallbacks callbacks) noexcept
             if (status != Status::ok) { stop(); impl_.reset(); return status; }
         auto status = impl_->packets.initialize(config, impl_->policy, {Impl::signal, impl_.get()});
         if (status != Status::ok) { stop(); impl_.reset(); return status; }
+        status = impl_->streams.initialize(config, impl_->policy, Impl::signal, impl_.get());
+        if (status != Status::ok) { stop(); impl_.reset(); return status; }
         status = impl_->thread.start(Impl::entry, impl_.get());
         if (status != Status::ok) { stop(); impl_.reset(); return status; }
         status = impl_->started.wait({infinity}, impl_->stop_signal);
@@ -344,6 +355,12 @@ Status Owner::receive(Packet packet) noexcept {
     if (!impl_ || impl_->stopping.load()) return Status::closed;
     return impl_->packets.ingress(std::move(packet));
 }
+Status Owner::dial_stream(Endpoint destination, Deadline deadline, std::shared_ptr<Stream>& out, const std::atomic<Status>& interrupted) noexcept {
+    out.reset();
+    if (!impl_ || impl_->stopping.load()) return Status::closed;
+    return impl_->streams.dial(destination, deadline, out, interrupted);
+}
+void Owner::cancel_streams() noexcept { if (impl_) impl_->streams.cancel(); }
 Status Owner::queue_transmit(Packet packet) noexcept {
     if (!impl_ || stack_thread != impl_.get()) return Status::denied;
     return impl_->packets.transmit(std::move(packet));

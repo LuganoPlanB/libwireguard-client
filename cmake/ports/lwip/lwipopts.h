@@ -26,10 +26,14 @@
 #define MEM_SIZE (64 * 1024)
 #define TCP_MSS 1360
 #define MEMP_NUM_TCP_SEG 48
+#define MEMP_NUM_TCP_PCB 32
 #define MEMP_NUM_SYS_TIMEOUT 64
 #define LWIP_SUPPORT_CUSTOM_PBUF 1
 #define TCP_WND (8 * TCP_MSS)
 #define TCP_SND_BUF (8 * TCP_MSS)
+/* Conservative functional profile: drop out-of-order data and rely on TCP
+ * retransmission. Separate advisory qualification/release gates remain open. */
+#define TCP_QUEUE_OOSEQ 0
 #define LWIP_STATS 0
 #define LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS 1
 #endif

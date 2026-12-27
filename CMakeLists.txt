@@ -82,6 +82,15 @@ target_include_directories(wgc_owner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/owner.cpp"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
 target_link_libraries(wireguard-client PRIVATE wgc_owner)
+wgc_vendor_adapter_objects(wgc_stream "${CMAKE_CURRENT_SOURCE_DIR}/src/stream.cpp")
+target_include_directories(wgc_stream PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/stream.cpp"
+  PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
+wgc_common_objects(wgc_stream_api "${CMAKE_CURRENT_SOURCE_DIR}/src/stream_api.cpp")
+target_include_directories(wgc_stream_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include")
+wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/stream.hpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/api_handles.hpp")
+target_link_libraries(wireguard-client PRIVATE wgc_stream wgc_stream_api)
 wgc_common_objects(wgc_lifecycle_api "${CMAKE_CURRENT_SOURCE_DIR}/src/lifecycle_api.cpp")
 wgc_common_objects(wgc_tunnel "${CMAKE_CURRENT_SOURCE_DIR}/src/tunnel.cpp")
 wgc_vendor_adapter_objects(wgc_engine "${CMAKE_CURRENT_SOURCE_DIR}/src/engine.cpp")
@@ -103,6 +112,10 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/lifecycle
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/lifetime_driver.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/thread_observer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/thread_observer.hpp")
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp/dials.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp/flow.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp/echo_peer.c" "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp/echo_peer.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/examples/numeric_echo.c")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/packets.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/runtime.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner/vendor_driver.c"
@@ -135,6 +148,7 @@ if(BUILD_TESTING)
   add_subdirectory(tests/bind)
   add_subdirectory(tests/owner)
   add_subdirectory(tests/integration)
+  add_subdirectory(tests/tcp)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
@@ -142,4 +156,5 @@ wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/bind"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")
