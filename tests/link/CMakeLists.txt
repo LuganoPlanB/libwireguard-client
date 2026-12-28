@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(dependency_smoke dependency_smoke.c dependency_smoke.cpp)
 set_target_properties(dependency_smoke PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
 wgc_configure_cpp_target(dependency_smoke TEST)

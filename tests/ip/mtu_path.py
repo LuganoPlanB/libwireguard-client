@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Constrain real encrypted loopback datagrams without host network changes."""
 import argparse
 from collections import Counter

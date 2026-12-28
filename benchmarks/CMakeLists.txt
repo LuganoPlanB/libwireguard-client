@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 foreach(target IN ITEMS benchmark_empty benchmark_consumer)
   if(target STREQUAL "benchmark_empty")
     add_executable(${target} empty.cpp)

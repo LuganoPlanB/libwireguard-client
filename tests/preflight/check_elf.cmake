@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 execute_process(COMMAND "${READELF}" -d "${EXECUTABLE}"
   RESULT_VARIABLE status OUTPUT_VARIABLE dynamic ERROR_VARIABLE error)
 if(NOT status EQUAL 0)

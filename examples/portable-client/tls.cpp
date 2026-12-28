@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Optional OpenSSL consumer. TLS has memory BIOs only; encrypted bytes cross
 // the same application boundary as every other request.
 #include "network.hpp"

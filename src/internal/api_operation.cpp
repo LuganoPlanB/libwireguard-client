@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "api_operation.hpp"
 namespace wgc::detail {
 wgc_error error_name(wgc_error code, const char*& name) {

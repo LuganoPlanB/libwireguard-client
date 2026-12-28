@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(tcp_dials dials.cpp echo_peer.c ../integration/peer.c ../../examples/numeric_echo.c)
 target_include_directories(tcp_dials PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src"
   "${WGC_BUNDLE_DIR}" "${nt}/include" "${WGC_SODIUM_PREFIX}/include"

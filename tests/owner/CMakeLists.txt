@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(owner_packets packets.cpp vendor_driver.c ../platform/network_guard.cpp)
 target_include_directories(owner_packets PRIVATE "${PROJECT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
   "${nt}/include" "${PROJECT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include")

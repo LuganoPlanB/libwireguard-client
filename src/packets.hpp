@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef WGC_PACKETS_HPP
 #define WGC_PACKETS_HPP
 #include "packet_validation.hpp"

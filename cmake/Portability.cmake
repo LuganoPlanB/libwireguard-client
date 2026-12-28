@@ -1,11 +1,43 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 include_guard(GLOBAL)
 include(CMakeParseArguments)
 
 function(wgc_select_backend output)
-  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
-     NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" OR
-     NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "Unsupported production target: ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}/${CMAKE_SIZEOF_VOID_P}; require Linux x86_64 LP64")
+  set(pointer_bytes 8)
+  set(abi "defined(__x86_64__)")
+  if(WGC_MUSL)
+    if(NOT CMAKE_CROSSCOMPILING OR BUILD_TESTING)
+      message(FATAL_ERROR "Use the musl cross build with BUILD_TESTING=OFF")
+    endif()
+    if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
+      set(pointer_bytes 4)
+      set(abi "defined(__arm__) && defined(__ARM_PCS_VFP)")
+    elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+      set(abi "defined(__aarch64__)")
+    elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+      set(abi "defined(__riscv) && __riscv_xlen == 64")
+    elseif(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+      message(FATAL_ERROR "Unsupported musl target")
+    endif()
+    foreach(lang IN ITEMS C CXX)
+      execute_process(COMMAND "${CMAKE_${lang}_COMPILER}" -dumpmachine
+        OUTPUT_VARIABLE triple OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+      set(expected "${CMAKE_SYSTEM_PROCESSOR}-linux-musl")
+      if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
+        string(APPEND expected "eabihf")
+      endif()
+      if(NOT triple STREQUAL expected)
+        message(FATAL_ERROR "Expected ${expected}, got ${triple}")
+      endif()
+    endforeach()
+    set(WGC_HOST_TRIPLE "${expected}" PARENT_SCOPE)
+  elseif(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    message(FATAL_ERROR "Unsupported production target: ${CMAKE_SYSTEM_PROCESSOR}")
+  endif()
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL pointer_bytes)
+    message(FATAL_ERROR "Unsupported production target: ${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}/${CMAKE_SIZEOF_VOID_P}")
   endif()
   include(CheckCXXSourceCompiles)
   file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_FILE}" module_digest)
@@ -16,16 +48,16 @@ function(wgc_select_backend output)
   set(CMAKE_CXX_EXTENSIONS OFF)
   set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
   check_cxx_source_compiles("#include <bit>
-#if !defined(__linux__) || !defined(__x86_64__)
+#if !defined(__linux__) || !(${abi})
 #error wrong compiler target
 #endif
-static_assert(sizeof(void*) == 8 && sizeof(long) == 8);
+static_assert(sizeof(void*) == ${pointer_bytes} && sizeof(long) == ${pointer_bytes});
 static_assert(std::endian::native == std::endian::little);
 struct Abi { char tag; void* pointer; };
-static_assert(sizeof(Abi) == 16 && alignof(Abi) == 8);
+static_assert(sizeof(Abi) == 2 * ${pointer_bytes} && alignof(Abi) == ${pointer_bytes});
 int probe() { return 0; }" "WGC_TARGET_ABI_${identity}")
   if(NOT WGC_TARGET_ABI_${identity})
-    message(FATAL_ERROR "Unsupported compiled target ABI; require Linux x86_64 little-endian LP64")
+    message(FATAL_ERROR "Unsupported compiled target ABI for ${CMAKE_SYSTEM_PROCESSOR}")
   endif()
   set(${output} linux PARENT_SCOPE)
 endfunction()

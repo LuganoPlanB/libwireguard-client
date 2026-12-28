@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "internal/owner.hpp"
 #include "internal/runtime.hpp"
 #include "internal/lwip_clock.hpp"

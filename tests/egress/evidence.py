@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Sanitized syscall/packet evidence, independently checked in guest and host."""
 import ast
 from collections import Counter

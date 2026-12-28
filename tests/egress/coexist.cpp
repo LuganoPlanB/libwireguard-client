@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Explicit test-only integration boundary: an unrelated direct socket stays live.
 #include "network.hpp"
 #include "profile.h"

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Test-only resolver observation for the entire client process, including its
 // shared TLS dependencies. Never linked into the archive or example targets.
 #include <atomic>

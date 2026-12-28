@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef WGC_INTERNAL_LWIP_CLOCK_HPP
 #define WGC_INTERNAL_LWIP_CLOCK_HPP
 #include "types.hpp"

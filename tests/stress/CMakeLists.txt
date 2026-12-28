@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(stress_quiescence quiescence.cpp)
 wgc_configure_cpp_target(stress_quiescence TEST)
 target_link_libraries(stress_quiescence PRIVATE Threads::Threads)

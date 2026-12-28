@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef WGC_TEST_LIMITS_BRIDGE_H
 #define WGC_TEST_LIMITS_BRIDGE_H
 #include <stddef.h>

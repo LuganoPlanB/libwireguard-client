@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Bounded classic-pcap Linux SLL2 decoder for the offline observer fixture."""
 import struct
 import ipaddress

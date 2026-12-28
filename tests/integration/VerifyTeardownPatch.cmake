@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 file(READ "${ROOT}/deps.lock" lock)
 string(JSON archive GET "${lock}" dependencies 0 archive)
 string(RANDOM LENGTH 16 ALPHABET abcdef0123456789 nonce)

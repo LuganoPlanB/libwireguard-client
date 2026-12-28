@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.20)
 execute_process(COMMAND "${NM}" -g --defined-only --format=posix "${ARCHIVE}"
   RESULT_VARIABLE result OUTPUT_VARIABLE definitions ERROR_VARIABLE errors)

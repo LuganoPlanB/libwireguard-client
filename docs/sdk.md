@@ -8,6 +8,35 @@ The archive bundles noisetun, lwIP and libsodium. Link with the C++ driver
 and `-pthread`. System dependencies include libc, libstdc++, the compiler
 runtime and threading. You may also see libm, librt and the glibc ELF loader.
 
+## Linux musl archive
+
+Extract the Linux release and run `sha256sum -c SHA256SUMS` at its root.
+Set `SDK` to the directory matching your app.
+
+| Directory | Target |
+| --- | --- |
+| `x86_64` | x86-64 |
+| `arm_64` | AArch64 |
+| `arm_hf` | ARMv7-A hard-float with VFP |
+| `riscv_64` | 64-bit RISC-V |
+
+Each directory contains the static library, headers, package metadata and
+two fully static lab examples in `bin/`. Use the matching Dyne musl C and C++
+compilers and pass `-static` at the final link. For ARM hard-float also pass
+`-march=armv7-a+fp`. Keep glibc and musl objects separate.
+
+The archive records the Dyne version in `build.txt`. To rebuild, enter
+`source/`, put the matching compiler tools on PATH and set `CC` and `CXX`
+to their absolute paths. For example, with the AArch64 toolchain:
+
+```sh
+export WGC_INPUT_DIR="$PWD/inputs"
+bash ci/musl.sh arm_64 /absolute/scratch/build /absolute/scratch/sdk
+```
+
+Set `WGC_VERSION` to the release version without the leading `v` to match
+the published metadata.
+
 ## CMake
 
 For CMake, enable both C and CXX in the consuming project:
@@ -69,8 +98,8 @@ those flags to the caller.
 | --- | --- |
 | Linux x86_64, GCC 14.2.0, glibc 2.41 | Prior native Debug/Release suites; relocated SDK lane required for each candidate |
 | Linux x86_64, Clang 19.1.7, glibc 2.41 | Prior native diagnostics and sanitizer lanes; relocated SDK lane required for each candidate |
-| Linux x86_64, musl / fully static system runtime | Unverified |
-| Windows, Apple, Android, ARM64 or another ABI | Unsupported; native port and peer/egress qualification required |
+| Linux musl, four targets above | Cross-build, machine type and static linkage checks only |
+| Windows, Apple, Android or another ABI | Unsupported; native port and peer/egress qualification required |
 
 ## Test a relocated SDK
 

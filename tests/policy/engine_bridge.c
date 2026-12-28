@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "vendor_prefix.h"
 #include "engine_bridge.h"
 #include "peer/wg_allowedips.h"
