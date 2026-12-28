@@ -57,7 +57,10 @@ static void cancel(void *opaque) {
     context *self = opaque;
     pthread_mutex_lock(&self->mutex); self->cancelled = 1;
     pthread_cond_broadcast(&self->ready); pthread_mutex_unlock(&self->mutex);
-    uint8_t byte = 0; (void)write(self->wake[1], &byte, 1);
+    uint8_t byte = 0;
+    ssize_t written;
+    do { written = write(self->wake[1], &byte, 1); } while (written < 0 && errno == EINTR);
+    if (written != 1) _exit(1); /* A failed wake would hang the test peer. */
 }
 static int tun_read(void *opaque, uint8_t **bytes, int *sizes, int count, int offset) {
     context *self = opaque; if (count < 1) return -1;
