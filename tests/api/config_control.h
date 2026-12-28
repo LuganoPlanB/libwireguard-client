@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef WGC_TEST_CONFIG_CONTROL_H
 #define WGC_TEST_CONFIG_CONTROL_H
 #ifdef __cplusplus

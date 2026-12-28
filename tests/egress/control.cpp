@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Intentionally direct test-only traffic. Run exclusively inside the offline guest.
 #include <arpa/inet.h>
 #include <netdb.h>

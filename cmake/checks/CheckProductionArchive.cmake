@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.20)
 execute_process(COMMAND "${AR}" t "${ARCHIVE}" RESULT_VARIABLE result OUTPUT_VARIABLE objects ERROR_VARIABLE errors)
 if(NOT result EQUAL 0 OR objects STREQUAL "")

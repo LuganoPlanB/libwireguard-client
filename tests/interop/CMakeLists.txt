@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Explicit opt-in: normal library builds never download or build a Go toolchain.
 set(WGC_INTEROP_LAB_BINARY "" CACHE FILEPATH "Prebuilt pinned standalone reference lab")
 if(WGC_INTEROP_LAB_BINARY)

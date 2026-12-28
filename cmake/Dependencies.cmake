@@ -1,5 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 include(ExternalProject)
-if(CMAKE_CROSSCOMPILING OR NOT CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
+if(WGC_MUSL)
+  set(sodium_env "LDFLAGS=-static")
+  set(sodium_host "--host=${WGC_HOST_TRIPLE}")
+elseif(CMAKE_CROSSCOMPILING OR NOT CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
   message(FATAL_ERROR "Dependencies currently require native Linux GCC or Clang")
 endif()
 find_program(WGC_MAKE NAMES gmake make REQUIRED)
@@ -26,8 +32,8 @@ ExternalProject_Add(wgc_sodium_build
   SOURCE_DIR "${WGC_DEP_ROOT}/source/libsodium-1.0.23"
   BINARY_DIR "${WGC_SODIUM_BUILD}"
   DOWNLOAD_COMMAND "" UPDATE_COMMAND "" PATCH_COMMAND ""
-  CONFIGURE_COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "CFLAGS=${WGC_SODIUM_CFLAGS}"
-    <SOURCE_DIR>/configure --disable-shared --enable-static --with-pic "--prefix=${WGC_SODIUM_PREFIX}"
+  CONFIGURE_COMMAND "${CMAKE_COMMAND}" -E env ${sodium_env} "CC=${CMAKE_C_COMPILER}" "CFLAGS=${WGC_SODIUM_CFLAGS}"
+    <SOURCE_DIR>/configure ${sodium_host} --disable-shared --enable-static --with-pic "--prefix=${WGC_SODIUM_PREFIX}"
   BUILD_COMMAND "${CMAKE_COMMAND}" "-DMAKE=${WGC_MAKE}" "-DBUILD=${WGC_SODIUM_BUILD}"
     "-DLAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildSodium.cmake"
   INSTALL_COMMAND "${WGC_MAKE}" install
@@ -50,6 +56,10 @@ set(WGC_ENGINE_SOURCES
 list(TRANSFORM WGC_ENGINE_SOURCES PREPEND "${nt}/")
 wgc_vendor_c_objects(wgc_noisetun ${WGC_ENGINE_SOURCES})
 target_compile_definitions(wgc_noisetun PRIVATE _POSIX_C_SOURCE=200809L WG_MEMORY_CONSTRAINED=1)
+if(WGC_MUSL)
+  # musl exposes cpu_set_t in sched.h only with GNU extensions.
+  target_compile_definitions(wgc_noisetun PRIVATE _GNU_SOURCE)
+endif()
 # A bounded, benchmark-only comparison uses the pin's supported resource knob.
 # Normal builds retain the previously qualified 1024-element profile verbatim.
 if(DEFINED WGC_BENCHMARK_POOL_CAP)

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "internal/tunnel.hpp"
 #include "internal/engine.hpp"
 #include <type_traits>

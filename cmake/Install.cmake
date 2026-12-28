@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # The archive already absorbs PRIVATE object libraries. Its installed interface
 # therefore needs only the public header and the system threading requirement.
 include(GNUInstallDirs)
@@ -33,7 +36,7 @@ install(DIRECTORY "${WGC_LICENSE_DIR}/" DESTINATION "${wgc_data_dir}/licenses")
 install(FILES "${PROJECT_SOURCE_DIR}/deps.lock" DESTINATION "${wgc_data_dir}")
 install(FILES "${PROJECT_SOURCE_DIR}/cmake/ports/noisetun/SecureTeardown.cmake"
   "${PROJECT_SOURCE_DIR}/cmake/ports/lwip/lwipopts.h" DESTINATION "${wgc_data_dir}/patches")
-install(FILES "${PROJECT_SOURCE_DIR}/README.md" DESTINATION "${wgc_data_dir}")
+install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/AGENTS.md" "${PROJECT_SOURCE_DIR}/README.md" DESTINATION "${wgc_data_dir}")
 install(FILES "${PROJECT_SOURCE_DIR}/benchmarks/README.md" DESTINATION "${wgc_data_dir}/benchmarks")
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/docs/" DESTINATION "${wgc_data_dir}/docs" FILES_MATCHING PATTERN "*.md")
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/portable-client/"
@@ -61,6 +64,9 @@ file(WRITE "${PROJECT_BINARY_DIR}/sbom.cdx.json"
 file(WRITE "${PROJECT_BINARY_DIR}/build-info.txt"
   "SDK version: ${PROJECT_VERSION} (experimental; production gates remain open)\nTarget: ${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR}\nConfiguration: ${CMAKE_BUILD_TYPE}\nC: ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}\nC++: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\nC++ standard: 20 (implementation only)\nSee docs/sdk.md for compiler/libc qualification scope.\n")
 install(FILES "${PROJECT_BINARY_DIR}/sbom.cdx.json" "${PROJECT_BINARY_DIR}/build-info.txt" DESTINATION "${wgc_data_dir}")
+if(WGC_MUSL)
+  install(TARGETS portable-c17 portable-client RUNTIME DESTINATION bin)
+endif()
 configure_file("${CMAKE_CURRENT_LIST_DIR}/InstallHashes.cmake.in"
   "${PROJECT_BINARY_DIR}/InstallHashes.cmake" @ONLY)
 install(SCRIPT "${PROJECT_BINARY_DIR}/InstallHashes.cmake")

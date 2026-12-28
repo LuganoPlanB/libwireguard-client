@@ -7,7 +7,8 @@ headers and test fixtures.
 
 ## Check the fit
 
-- The experimental SDK targets Linux x86_64 with glibc. Read the
+- Native tests cover Linux x86_64 with glibc. For a static Linux app, match
+  the [musl SDK](docs/sdk.md#linux-musl-archive) to the target ABI. Read the
   [release assessment](docs/release-audit.md) before proposing a deployment.
 - One process can open one tunnel to one provisioned peer. Share it across
   outbound TCP streams and connected UDP flows. There is no system VPN

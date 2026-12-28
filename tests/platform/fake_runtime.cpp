@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "fake_control.hpp"
 #ifndef WGC_TEST_FAKE_RUNTIME
 #error "This backend may only be built by the isolated test target"

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.20)
 file(MAKE_DIRECTORY "${BINARY}")
 set(configure "${CMAKE_COMMAND}" -S "${FIXTURE}" -B "${BINARY}" -G Ninja

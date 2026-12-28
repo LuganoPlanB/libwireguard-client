@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef WGC_PRIVATE_LWIP_ARCH_CC_H
 #define WGC_PRIVATE_LWIP_ARCH_CC_H
 #include <stdint.h>

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(ip_dual_stack dual_stack.cpp)
 target_include_directories(ip_dual_stack PRIVATE "${PROJECT_SOURCE_DIR}/include")
 wgc_configure_cpp_target(ip_dual_stack TEST)

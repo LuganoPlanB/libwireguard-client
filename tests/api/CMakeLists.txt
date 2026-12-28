@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 foreach(language IN ITEMS c cpp)
   add_executable(api_${language} "header.${language}")
   set_target_properties(api_${language} PROPERTIES C_STANDARD 17

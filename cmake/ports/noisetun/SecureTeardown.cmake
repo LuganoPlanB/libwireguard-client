@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Narrow lifetime-only correction to the exact locked source. Input archives
 # remain unchanged. Reject upgrades or source edits before applying any patch.
 foreach(pair IN ITEMS

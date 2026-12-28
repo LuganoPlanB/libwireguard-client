@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Supported native GCC/Clang map both __FILE__ diagnostics and DWARF paths.
 # Stable virtual roots keep debug information usable with debugger source maps.
 # These options are always PRIVATE and never become SDK usage requirements.

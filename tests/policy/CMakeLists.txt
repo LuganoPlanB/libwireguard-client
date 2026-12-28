@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(policy_decisions decisions.cpp engine_bridge.c
   "${PROJECT_SOURCE_DIR}/tests/platform/network_guard.cpp")
 set_target_properties(policy_decisions PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)

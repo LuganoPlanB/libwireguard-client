@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.20)
 # Preserve the compiler AND language selected by upstream configure. GNU Make's
 # target-specific override adds the launcher to compile rules only, never links.

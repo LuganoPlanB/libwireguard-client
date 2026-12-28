@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # GNU ELF tools are part of this phase's native Linux toolchain. Other object
 # formats require a separately verified implementation, never an ar-of-archives.
 foreach(tool IN ITEMS CMAKE_LINKER CMAKE_NM CMAKE_OBJCOPY)

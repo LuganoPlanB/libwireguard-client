@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(dns_parser parser.cpp)
 target_include_directories(dns_parser PRIVATE "${PROJECT_SOURCE_DIR}/src")
 wgc_configure_cpp_target(dns_parser TEST)

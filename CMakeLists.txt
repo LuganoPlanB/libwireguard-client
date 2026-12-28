@@ -1,8 +1,12 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.20)
 # This gate deliberately precedes compiler detection, extraction and any build.
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/probes/VerifyInputs.cmake")
 wgc_verify_inputs("${WGC_INPUT_DIR}")
-project(WireGuardClient VERSION 0.1.0 LANGUAGES C CXX)
+set(WGC_VERSION "0.1.0" CACHE STRING "SDK version without the tag prefix")
+project(WireGuardClient VERSION ${WGC_VERSION} LANGUAGES C CXX)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SourcePaths.cmake")
 include(CTest)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Portability.cmake")
@@ -88,7 +92,7 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/owner.cpp"
 target_link_libraries(wireguard-client PRIVATE wgc_owner)
 wgc_vendor_adapter_objects(wgc_stream "${CMAKE_CURRENT_SOURCE_DIR}/src/stream.cpp")
 target_include_directories(wgc_stream PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include")
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include" "${WGC_SODIUM_PREFIX}/include")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/stream.cpp"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
 wgc_common_objects(wgc_stream_api "${CMAKE_CURRENT_SOURCE_DIR}/src/stream_api.cpp")
@@ -97,7 +101,7 @@ wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/stream.hpp" "${CMAKE_
 target_link_libraries(wireguard-client PRIVATE wgc_stream wgc_stream_api)
 wgc_vendor_adapter_objects(wgc_datagram "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.cpp")
 target_include_directories(wgc_datagram PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include")
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include" "${WGC_SODIUM_PREFIX}/include")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.cpp"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
 wgc_common_objects(wgc_datagram_api "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram_api.cpp")

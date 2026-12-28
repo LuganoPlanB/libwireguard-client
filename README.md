@@ -1,13 +1,18 @@
 # libwireguard-client
 
 Tunnel an app's TCP, UDP and DNS traffic through one WireGuard peer on
-Linux x86_64 with glibc. No root privileges, TUN device or host route
-changes are needed.
+Linux. No root privileges, TUN device or host route changes are needed.
 
 Only calls through the SDK use the tunnel. Other sockets keep their
 usual routes. Denied destinations never fall back to the host network.
 
 **Experimental.** An external engine audit is still [required](docs/release-audit.md).
+
+## Download the Linux SDK
+
+Each [prerelease](https://github.com/LuganoPlanB/libwireguard-client/releases)
+contains one archive with four [static musl SDKs](docs/sdk.md#linux-musl-archive),
+examples, docs and source. Native tests run on x86_64 with glibc.
 
 ## Build the SDK
 
@@ -29,3 +34,10 @@ cmake --install /absolute/scratch/release --prefix /absolute/SDK
 to replace socket calls, then [check for leaks](docs/verification.md).
 
 See [resource limits](docs/limits.md) and [porting](docs/porting.md).
+
+## License
+
+Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+
+Our code is licensed under the [GNU GPL v3 or later](LICENSE)
+(`GPL-3.0-or-later`). Third-party code retains its [original licenses](docs/dependencies.md).

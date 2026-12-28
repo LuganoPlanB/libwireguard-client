@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(consumer_ownership ownership.cpp)
 target_include_directories(consumer_ownership PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/examples/portable-client")
 target_link_libraries(consumer_ownership PRIVATE portable_network "${WGC_ARCHIVE_PATH}" Threads::Threads)

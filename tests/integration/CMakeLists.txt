@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(lifecycle lifecycle.cpp peer.c thread_observer.cpp)
 target_include_directories(lifecycle PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src"
   "${WGC_BUNDLE_DIR}" "${nt}/include" "${WGC_SODIUM_PREFIX}/include")

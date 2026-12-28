@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 add_executable(outer_udp udp.cpp vendor_driver.c ../platform/shared_contract.cpp)
 target_include_directories(outer_udp PRIVATE "${PROJECT_SOURCE_DIR}/src" "${nt}/include")
 target_compile_definitions(outer_udp PRIVATE _POSIX_C_SOURCE=200809L)

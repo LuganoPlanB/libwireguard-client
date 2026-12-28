@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "boundary_control.h"
 #include "internal/api_boundary.hpp"
 #include "internal/api_operation.hpp"

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 execute_process(COMMAND "${NM}" -u "${EXECUTABLE}" RESULT_VARIABLE result OUTPUT_VARIABLE imports ERROR_VARIABLE errors)
 if(NOT result EQUAL 0)
   message(FATAL_ERROR "nm failed: ${errors}")

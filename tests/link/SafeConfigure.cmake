@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.20)
 string(RANDOM LENGTH 24 ALPHABET 0123456789abcdef nonce)
 set(work "${SCRATCH}/safe-${CASE}-${nonce}")

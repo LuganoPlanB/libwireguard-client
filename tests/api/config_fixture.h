@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #ifndef WGC_TEST_CONFIG_FIXTURE_H
 #define WGC_TEST_CONFIG_FIXTURE_H
 #include "wireguard_client.h"
