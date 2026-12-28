@@ -76,6 +76,13 @@ Run `portable-client` or `portable-c17`. The C++ program accepts
 `--no-resolver`, `--timeout-ms 1..30000`, and `--redirect NAME`. Success prints
 `result=0`; any failure prints an error and exits nonzero. The C17 example
 uses finite per-call timeouts and explicit reverse-order cleanup.
+The C++ program also accepts `--family 4|6` (default 4), `--name NAME` and
+`--request-id HEX32`. Family 6 explicitly selects inner `fd77::2`, prefix
+`fd77::/64`, resolver `fd77::1:53` and UDP echo at `fd77::1:7007`; the numeric
+outer bootstrap stays IPv4 loopback. `--name` changes only the tunneled TCP/DNS
+target. A request ID is exactly 32 lowercase hexadecimal characters and replaces
+the first 32 echo bytes, allowing independent receipt correlation. Defaults keep
+the original example behavior; the C17 sample retains its fixed IPv4 profile.
 Malformed provisioning prints only `input-error=stdin`, and invalid arguments
 print only `input-error=arguments`, prefixed by the program name. These errors
 never echo any supplied text. An empty `--redirect` value is invalid.
@@ -131,8 +138,13 @@ vulnerability assessment or production release qualification is implied here.
 profile and three-field private input pipe as the echo clients. Optional
 arguments are `--host lab.example`, `--port 7009`, `--path /ok`,
 `--io-chunk 1..4096`, and `--timeout-ms 1..30000`. Hostnames are bounded ASCII
-names; this demonstration supports IPv4 and a deliberately narrow HTTP/1.1
+names; this demonstration supports IPv4 and IPv6 inner destinations and a deliberately narrow HTTP/1.1
 subset with Content-Length, connection-close framing and bounded headers/body.
+`--family 4|6` selects the inner dial/resolver family explicitly and preserves
+that choice through HTTPS redirects. Family 6 uses the IPv6 lab profile above;
+the logical hostname, SNI, certificate checks and numeric outer peer do not
+change. IPv6 service addressing through DNS does not add IPv6 URL-authority
+syntax support.
 HTTP Host includes the port for nondefault HTTPS authorities; TLS SNI and
 certificate verification continue to use the unchanged hostname alone.
 It does not support IPv6 URL authorities, IDNA conversion, userinfo, query
@@ -223,3 +235,9 @@ linking it does not confine arbitrary application code. The observed guarantee
 comes from the restricted call sites and configuration exercised here. Preserve
 these restrictions and run the host application's egress tests before claiming
 application-wide coverage.
+
+The C++ example also has an opt-in `--transition` qualification mode for the
+offline egress lab. Its bounded phase-control input and guest-only fault flags
+are described in [verification.md](verification.md). Normal invocation retains
+its existing provisioning format and behavior. Every transition uses the same
+public transport API; this adds no direct networking path.

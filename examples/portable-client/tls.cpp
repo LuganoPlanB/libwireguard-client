@@ -49,7 +49,7 @@ bool number(std::string_view text, std::uint32_t maximum, std::uint32_t& out) {
     auto parsed = std::from_chars(text.data(), text.data() + text.size(), out);
     return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && out > 0 && out <= maximum;
 }
-struct URL { std::string host = "lab.example", path = "/ok"; std::uint16_t port = 7009; };
+struct URL { std::string host = "lab.example", path = "/ok"; std::uint16_t port = 7009; std::uint32_t family = WGC_IPV4; };
 bool redirect_url(std::string_view location, URL& out) {
     constexpr std::string_view scheme = "https://";
     if (!location.starts_with(scheme)) return false;
@@ -62,7 +62,7 @@ bool redirect_url(std::string_view location, URL& out) {
     const auto host = authority.substr(0, colon);
     if (colon != std::string_view::npos && !number(authority.substr(colon + 1), 65535, port)) return false;
     if (!host_valid(host) || !path_valid(location.substr(slash))) return false;
-    out = {std::string(host), std::string(location.substr(slash)), static_cast<std::uint16_t>(port)};
+    out = {std::string(host), std::string(location.substr(slash)), static_cast<std::uint16_t>(port), out.family};
     return true;
 }
 class TLS {
@@ -110,7 +110,7 @@ public:
     TLS(Budget& budget, Result& result, std::size_t chunk) : budget_(budget), result_(result), chunk_(chunk) {}
     wgc_error establish(portable_client::Network& network, SSL_CTX* context, const URL& url) {
         result_.stage = "dial";
-        auto error = network.connect(url.host, WGC_IPV4, url.port, budget_.remaining(), stream_);
+        auto error = network.connect(url.host, url.family, url.port, budget_.remaining(), stream_);
         if (error != WGC_OK) return error;
         const char* original = nullptr; std::size_t original_size = 0;
         error = wgc_stream_server_name(stream_.get(), &original, &original_size);
@@ -248,6 +248,10 @@ int run(int argc, char** argv, Result& result) {
         if (option == "--trust" && !trust && !value.empty()) trust = argv[i];
         else if (option == "--host") url.host = value;
         else if (option == "--path") url.path = value;
+        else if (option == "--family") {
+            if (value != "4" && value != "6") return WGC_INVALID;
+            url.family = value == "6" ? WGC_IPV6 : WGC_IPV4;
+        }
         else if (option == "--port") { if (!number(value, 65535, port)) return WGC_INVALID; }
         else if (option == "--io-chunk") { if (!number(value, 4096, chunk)) return WGC_INVALID; }
         else if (option == "--timeout-ms") { if (!number(value, 30000, timeout)) return WGC_INVALID; }
@@ -269,6 +273,7 @@ int run(int argc, char** argv, Result& result) {
     SSL_CTX_set_mode(context.get(), SSL_MODE_ENABLE_PARTIAL_WRITE);
     example_profile profile{};
     if (!example_load(&profile, 1)) { example_wipe(&profile, sizeof(profile)); result.stage = "input"; return WGC_INVALID; }
+    example_select_family(&profile, url.family);
     portable_client::Network network;
     result.stage = "open";
     auto error = network.start(profile.config);

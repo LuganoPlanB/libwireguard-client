@@ -244,7 +244,10 @@ func (r *router) Close() error {
 }
 
 func setup(t tun.Device, c credentials, deviceOptions, peerOptions string) (*device.Device, error) {
-	d := device.NewDevice(t, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+	return setupBind(t, c, deviceOptions, peerOptions, conn.NewDefaultBind())
+}
+func setupBind(t tun.Device, c credentials, deviceOptions, peerOptions string, bind conn.Bind) (*device.Device, error) {
+	d := device.NewDevice(t, bind, device.NewLogger(device.LogLevelSilent, ""))
 	// Errors are deliberately sanitized: upstream diagnostics may include UAPI text.
 	if err := d.IpcSet("private_key=" + c.Private + "\n" + deviceOptions + "public_key=" + c.Peer + "\n" + peerOptions); err != nil {
 		d.Close()
@@ -297,12 +300,12 @@ func listenEcho(n *netstack.Net, addr string) (net.Listener, error) {
 	}()
 	return l, nil
 }
-func serveDNS(n *netstack.Net) (net.PacketConn, error) {
-	c, err := n.ListenUDPAddrPort(netip.MustParseAddrPort(tunnelIP + ":53"))
+func serveDNS(n *netstack.Net, address string) (net.PacketConn, error) {
+	c, err := n.ListenUDPAddrPort(netip.AddrPortFrom(netip.MustParseAddr(address), 53))
 	if err != nil {
 		return nil, err
 	}
-	wrong, err := n.ListenUDPAddrPort(netip.MustParseAddrPort(tunnelIP + ":54"))
+	wrong, err := n.ListenUDPAddrPort(netip.AddrPortFrom(netip.MustParseAddr(address), 54))
 	if err != nil {
 		c.Close()
 		return nil, err
@@ -321,6 +324,9 @@ func serveDNS(n *netstack.Net) (net.PacketConn, error) {
 			if q.Unpack(b[:size]) != nil || len(q.Questions) != 1 {
 				continue
 			}
+			if strings.HasPrefix(q.Questions[0].Name.String(), "egress-") {
+				fmt.Printf("EGRESS_DNS name_sha256=%x type=%d service=%s\n", sha256.Sum256([]byte(strings.TrimSuffix(q.Questions[0].Name.String(), "."))), q.Questions[0].Type, address)
+			}
 			if wire, kind, handled := resolverFixture(q, false); handled {
 				fmt.Printf("DNS_RECEIPT kind=%s\n", kind)
 				if kind == "sender" {
@@ -336,8 +342,14 @@ func serveDNS(n *netstack.Net) (net.PacketConn, error) {
 				continue
 			}
 			response := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, Authoritative: true}, Questions: q.Questions}
-			if (q.Questions[0].Name.String() == "lab.example." || q.Questions[0].Name.String() == "wrong.example.") && q.Questions[0].Type == dnsmessage.TypeA && q.Questions[0].Class == dnsmessage.ClassINET {
-				response.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 0}, Body: &dnsmessage.AResource{A: [4]byte{198, 18, 0, 9}}}}
+			if (q.Questions[0].Name.String() == "lab.example." || q.Questions[0].Name.String() == "wrong.example.") && q.Questions[0].Class == dnsmessage.ClassINET {
+				if q.Questions[0].Type == dnsmessage.TypeA {
+					response.Answers = []dnsmessage.Resource{answer4(q.Questions[0].Name, [4]byte{198, 18, 0, 9})}
+				} else if q.Questions[0].Type == dnsmessage.TypeAAAA {
+					response.Answers = []dnsmessage.Resource{answer6(q.Questions[0].Name, netip.MustParseAddr(tunnelIP6).As16())}
+				} else {
+					response.RCode = dnsmessage.RCodeNameError
+				}
 			} else {
 				response.RCode = dnsmessage.RCodeNameError
 			}
@@ -391,7 +403,7 @@ func probeEndpoint(endpoint, allowed string) (netip.AddrPort, error) {
 	return ep, nil
 }
 
-func server(input, ready, advertise string, listenPort uint, tlsDirectory string) error {
+func server(input, ready, advertise string, listenPort uint, tlsDirectory string, receipts bool) error {
 	requestedPort, err := serverPort(advertise, listenPort)
 	if err != nil {
 		return err
@@ -410,11 +422,18 @@ func server(input, ready, advertise string, listenPort uint, tlsDirectory string
 		return err
 	}
 	r := newRouter(t, rt)
-	d, err := setup(r, c, fmt.Sprintf("listen_port=%d\n", requestedPort), "allowed_ip="+clientIP+"/32\nallowed_ip="+clientIP6+"/128\n")
+	var bind conn.Bind = conn.NewDefaultBind()
+	if receipts {
+		bind = newReceiptBind(bind, os.Stdout)
+	}
+	d, err := setupBind(r, c, fmt.Sprintf("listen_port=%d\n", requestedPort), "allowed_ip="+clientIP+"/32\nallowed_ip="+clientIP6+"/128\n", bind)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
+	if receipts {
+		defer observeHandshakes(d, os.Stdout)()
+	}
 	l, err := listenEcho(direct, tunnelIP)
 	if err != nil {
 		return err
@@ -431,7 +450,7 @@ func server(input, ready, advertise string, listenPort uint, tlsDirectory string
 	}
 	defer rl.Close()
 	if tlsDirectory != "" {
-		tlsServer, err := serveExampleTLS(routed, tlsDirectory)
+		tlsServer, err := serveExampleTLS(routed, direct, tlsDirectory)
 		if err != nil {
 			return err
 		}
@@ -449,11 +468,16 @@ func server(input, ready, advertise string, listenPort uint, tlsDirectory string
 			defer flow.Close()
 		}
 	}
-	dns, err := serveDNS(direct)
+	dns, err := serveDNS(direct, tunnelIP)
 	if err != nil {
 		return err
 	}
 	defer dns.Close()
+	dns6, err := serveDNS(direct, tunnelIP6)
+	if err != nil {
+		return err
+	}
+	defer dns6.Close()
 	alternativeDNS, err := serveAlternativeDNS(direct)
 	if err != nil {
 		return err
@@ -601,9 +625,10 @@ func main() {
 	listenPort := flag.Uint("listen-port", 0, "server UDP port; zero chooses advertised port or an ephemeral port")
 	allowed := flag.String("allow-endpoint", "", "probe-only exact endpoint permission; required for non-loopback")
 	tlsDirectory := flag.String("tls-directory", "", "server-only protected local TLS public-fixture directory")
+	receipts := flag.Bool("egress-receipts", false, "server-only test outer send receipts and shutdown drain")
 	flag.Parse()
 	var err error
-	if (*mode != "server" && (*advertise != "" || *listenPort != 0 || *tlsDirectory != "")) || (*mode != "probe" && *allowed != "") {
+	if (*mode != "server" && (*advertise != "" || *listenPort != 0 || *tlsDirectory != "" || *receipts)) || (*mode != "probe" && *allowed != "") {
 		fmt.Fprintln(os.Stderr, "FAIL: endpoint options do not match mode")
 		os.Exit(1)
 	}
@@ -611,7 +636,7 @@ func main() {
 	case "generate":
 		err = generate(*dir)
 	case "server":
-		err = server(*input, *ready, *advertise, *listenPort, *tlsDirectory)
+		err = server(*input, *ready, *advertise, *listenPort, *tlsDirectory, *receipts)
 	case "probe":
 		err = probe(*input, *ready, *allowed)
 	default:

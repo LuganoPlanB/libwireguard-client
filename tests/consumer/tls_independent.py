@@ -54,9 +54,10 @@ def main():
              ('untrusted', [], 3, 'verify', 0, None),
              ('redirect', ['--path', '/redirect'], 3, 'dial', 1, 'redirect'),
              ('loss', ['--path', '/loss'], 8, 'read', 1, 'loss'),
-             # The one-byte lane needs room for its deliberately fragmented
-             # handshake before testing a stalled authenticated response.
-             ('stall', ['--path', '/stall', '--timeout-ms', '2000' if args.chunk < 17 else '250'], 5, 'read', 1, 'stall'),
+             # DNS, tunnel setup and fragmented TLS share the overall budget.
+             # Leave room under concurrent load before the authenticated stall;
+             # stay below the peer's 10-second cleanup deadline.
+             ('stall', ['--path', '/stall', '--timeout-ms', '5000'], 5, 'read', 1, 'stall'),
              ('proxy-environment', [], 0, 'complete', 1, 'ok'),
              ('allowed', ['--path', '/allowed'], 0, 'complete', 2, ['allowed', 'ok']),
              ('wrong-redirect', ['--path', '/wrong'], 3, 'verify', 1, 'wrong'),

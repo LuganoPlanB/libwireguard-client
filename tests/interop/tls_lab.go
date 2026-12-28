@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -64,7 +65,7 @@ func tlsFixtures(directory string) (tls.Certificate, tls.Certificate, error) {
 		if err != nil {
 			return tls.Certificate{}, err
 		}
-		cert := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{"lab.example"},
+		cert := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{"lab.example", "*.good.dns.example.test"},
 			NotBefore: from, NotAfter: until, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 		der, err := x509.CreateCertificate(rand.Reader, cert, root, &key.PublicKey, rootKey)
 		if err != nil {
@@ -131,17 +132,20 @@ func (s *tlsFixtureServer) Close() {
 	s.workers.Wait()
 }
 
-func serveExampleTLS(n *netstack.Net, directory string) (*tlsFixtureServer, error) {
+func serveExampleTLS(n, n6 *netstack.Net, directory string) (*tlsFixtureServer, error) {
 	valid, expired, err := tlsFixtures(directory)
 	if err != nil {
 		return nil, err
 	}
 	server := &tlsFixtureServer{connections: make(map[net.Conn]struct{})}
 	for _, entry := range []struct {
-		port uint16
-		cert tls.Certificate
-	}{{7009, valid}, {7012, expired}, {7010, valid}} {
-		listener, err := n.ListenTCPAddrPort(netip.AddrPortFrom(netip.MustParseAddr(routedIP), entry.port))
+		port    uint16
+		cert    tls.Certificate
+		net     *netstack.Net
+		address string
+	}{{7009, valid, n, routedIP}, {7012, expired, n, routedIP}, {7010, valid, n, routedIP},
+		{7009, valid, n6, tunnelIP6}, {7012, expired, n6, tunnelIP6}, {7010, valid, n6, tunnelIP6}} {
+		listener, err := entry.net.ListenTCPAddrPort(netip.AddrPortFrom(netip.MustParseAddr(entry.address), entry.port))
 		if err != nil {
 			server.Close()
 			return nil, err
@@ -150,7 +154,7 @@ func serveExampleTLS(n *netstack.Net, directory string) (*tlsFixtureServer, erro
 		authority := fmt.Sprintf("lab.example:%d", entry.port)
 		config := &tls.Config{Certificates: []tls.Certificate{entry.cert}, MinVersion: tls.VersionTLS12,
 			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-				fmt.Printf("TLS_SNI matched=%t\n", hello.ServerName == "lab.example")
+				fmt.Printf("TLS_SNI matched=%t\n", hello.ServerName == "lab.example" || (strings.HasPrefix(hello.ServerName, "egress-") && strings.HasSuffix(hello.ServerName, ".good.dns.example.test")))
 				return nil, nil
 			}}
 		server.workers.Add(1)
@@ -195,6 +199,7 @@ func serveExampleTLS(n *netstack.Net, directory string) (*tlsFixtureServer, erro
 					if len(parts) != 3 || parts[0] != "GET" || parts[2] != "HTTP/1.1" {
 						return
 					}
+					requestLine := line
 					host, hostCount := "", 0
 					for {
 						line, err = reader.ReadString('\n')
@@ -210,8 +215,25 @@ func serveExampleTLS(n *netstack.Net, directory string) (*tlsFixtureServer, erro
 							hostCount++
 						}
 					}
-					fmt.Printf("TLS_HOST valid=%t authority=%s\n", hostCount == 1 && host == authority, authority)
+					expectedAuthority := authority
+					serverName := secure.ConnectionState().ServerName
+					if strings.HasPrefix(serverName, "egress-") && strings.HasSuffix(serverName, ".good.dns.example.test") {
+						expectedAuthority = fmt.Sprintf("%s:%d", serverName, entry.port)
+					}
+					if expectedAuthority != authority {
+						fmt.Printf("EGRESS_TLS_HOST valid=%t name_sha256=%x\n", hostCount == 1 && host == expectedAuthority, sha256.Sum256([]byte(serverName)))
+					} else {
+						fmt.Printf("TLS_HOST valid=%t authority=%s\n", hostCount == 1 && host == expectedAuthority, expectedAuthority)
+					}
 					kind := parts[1]
+					if strings.HasPrefix(kind, "/egress/") && len(strings.TrimPrefix(kind, "/egress/")) == 32 && hostCount == 1 && host == expectedAuthority {
+						family := 4
+						if entry.address == tunnelIP6 {
+							family = 6
+						}
+						fmt.Printf("EGRESS_TLS family=%d name_sha256=%x request_sha256=%x\n", family, sha256.Sum256([]byte(serverName)), sha256.Sum256([]byte(requestLine)))
+						kind = "/ok"
+					}
 					switch kind {
 					case "/ok":
 						fmt.Println("TLS_REQUEST kind=ok")

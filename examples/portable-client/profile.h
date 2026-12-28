@@ -7,7 +7,8 @@
 
 /* Fixed local-lab provisioning profile, not a production credential loader.
  * stdin: private-key hex, peer-key hex, numeric loopback peer port. No argv keys.
- * All storage is caller-owned; erase immediately after wgc_open copies it. */
+ * Storage is caller-owned; normal mode erases after wgc_open copies it.
+ * Controlled transition tests retain it for restart, then wipe it by RAII. */
 typedef struct example_profile {
     uint8_t private_key[32], peer_key[32];
     wgc_address local;
@@ -28,7 +29,7 @@ static int example_token(char *text, size_t capacity) {
     do {
         if (c == 0) valid = 0;
         if (size + 1 < capacity) text[size++] = (char)c;
-        else valid = 0;
+        else return 0;
         c = fgetc(stdin);
     } while (c != EOF && !isspace((unsigned char)c));
     text[size] = '\0';
@@ -54,15 +55,15 @@ static int example_key(uint8_t *key) {
     example_wipe(text, sizeof(text));
     return ok;
 }
-static int example_load(example_profile *p, int with_resolver) {
+static int example_load_mode(example_profile *p, int with_resolver, int require_eof) {
     unsigned port = 0;
     char port_text[6] = {0};
     size_t i;
     memset(p, 0, sizeof(*p));
     if (!example_key(p->private_key) || !example_key(p->peer_key) ||
         !example_token(port_text, sizeof(port_text))) return 0;
-    /* Reject a fourth token even if it is itself too long. */
-    {
+    /* Normal mode rejects a fourth token; controlled tests retain stdin. */
+    if (require_eof) {
         int c;
         do { c = fgetc(stdin); } while (c != EOF && isspace((unsigned char)c));
         if (c != EOF || ferror(stdin)) return 0;
@@ -88,5 +89,19 @@ static int example_load(example_profile *p, int with_resolver) {
     p->config.peer.port = (uint16_t)port; p->config.mtu = 1420;
     p->config.resolver = with_resolver ? &p->resolver : NULL;
     return 1;
+}
+static inline int example_load(example_profile *p, int with_resolver) {
+    return example_load_mode(p, with_resolver, 1);
+}
+/* Explicit inner-family selection; numeric outer bootstrap is unchanged. */
+static inline void example_select_family(example_profile *p, uint32_t family) {
+    if (family != WGC_IPV6) return;
+    memset(&p->local, 0, sizeof(p->local));
+    memset(p->routes, 0, sizeof(p->routes));
+    p->local.family = WGC_IPV6;
+    p->local.octets[0] = 0xfd; p->local.octets[1] = 0x77; p->local.octets[15] = 2;
+    p->routes[0].address = p->local; p->routes[0].address.octets[15] = 0; p->routes[0].length = 64;
+    p->resolver.address = p->local; p->resolver.address.octets[15] = 1;
+    p->config.allowed_prefix_count = 1;
 }
 #endif
