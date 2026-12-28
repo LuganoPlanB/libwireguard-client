@@ -1,28 +1,21 @@
-# Private module and port boundaries
+# Porting and internal architecture
 
-Linux x86_64 is the only client target. Implemented pieces include the C error
-and configuration utilities, owned configuration snapshot, exception guards and
-runtime primitives. Transport facades remain private design contracts. The
-standalone `tests/platform` project compiles all sixteen portable private headers
-in `src/internal`, `src/config.hpp`, `src/packet_validation.hpp`, `src/bind.hpp`
-and `src/packets.hpp` independently as the first and only project include under
-strict C++20. The private `bind_bridge.h` and `packets_bridge.h` each have separate
-C17 and C++20 isolation consumers. `internal/config.hpp` and `config.hpp` have distinct
-consumers for their borrowed-view and owned-snapshot interfaces. `runtime.hpp`
-declares the portable runtime, exercised by the isolated in-memory backend and
-real Linux implementation. CMake boundary rules and deliberate-violation tests
-enforce the separation. `src/platform/linux` implements clock, thread, mutex,
-event, cancellation and connected UDP primitives. No additional
-operating system is implemented here.
+The only supported client is Linux x86_64. To integrate an app, start with
+[the public API](api.md). To add a platform, start with the
+[runtime contract](#portable-runtime-contract) and [platform tests](#local-interface-runtime-and-boundary-checks).
+
+Keep OS calls in the backend and upstream C types in private adapters.
+The common C++20 code decides which addresses a flow may reach. A new
+backend must enforce the same policy and offer no direct network path.
 
 ## Source dependencies
 
-An arrow means “depends on the private interface”, not an execution thread.
-All first-party implementations will be C++20 except narrow C vendor bridges.
+An arrow points to a private dependency. The diagram shows interfaces,
+not thread scheduling.
 
 ```mermaid
 flowchart TD
-  api[C ABI utilities and future transport entries] --> tunnel[tunnel: orchestration]
+  api[Public C API] --> tunnel[tunnel: orchestration]
   api --> config[config: validation and bounded snapshot]
   api --> boundary[portable exception and output guards]
   tunnel --> config
@@ -47,113 +40,57 @@ flowchart TD
   platform --> linux[Linux backend]
 ```
 
-The header include graph is acyclic: `types` is the private C++ value leaf;
-`internal/config`, `packet` and `runtime` depend on it; `policy` includes
-`internal/config` for the borrowed snapshot view. `packet_validation.hpp` also
-includes only `internal/config` and standard value headers. `src/config.hpp`
-adds the owned snapshot over `internal/config.hpp` and the public C value types.
-The portable API guards, operation seam and config-backend interface also use
-the public C value types without exposing vendor storage. `engine` and `owner`
-include `internal/config` and `packet`; `tunnel` includes `internal/config` and
-`owner`. The tunnel implementation may include
-`engine`, `policy` and portable `wgc::platform` runtime declarations. These
-portable runtime headers expose no OS or vendor types; orchestration may use
-them without selecting a backend. Config and policy remain value-only and do
-not include even the portable runtime. Config, policy and orchestration never
-include native OS/backend or vendor headers. Callbacks allow owner and engine
-to exchange packets without including one another. The runtime cannot call
-upward into orchestration. Composition owns all callback contexts and the
-owner-to-engine transmit admission gate.
+Keep the include graph acyclic. Value types sit at the bottom. Configuration
+and policy use values only. Neither needs a clock, a socket or vendor headers.
 
-`src/config.cpp` validates caller input and owns its snapshot through the narrow
-`src/internal/config_backend.hpp` interface. Only the implementation in
-`src/internal/config_backend.cpp` includes upstream sodium headers and types.
-That isolated adapter uses the exact locked implementation table and upstream
-failure/zero-result checks for pure validation, and sodium's secure wipe for
-owned key storage and temporaries. It does not initialize sodium or access its
-mutable dispatch; the future engine still uses ordinary initialization and
-dispatch. A dependency upgrade must recheck the private interface, table
-immutability, primitive purity, wipes and parity with the initialized public
-backend. See `api.md` for the tested ownership/error contract. Config and policy
-implementations keep OS and vendor headers outside their common layer.
-
-Noisetun API calls belong only in the engine implementation and its C bridge.
-The pinned `wireguard.h` is incompatible with strict C++20; use the independently
-compiled C bridge pattern demonstrated by `cmake/probes/probe_bridge.{c,h}`.
-A production bridge must expose only opaque C handles, counted integer/byte
-arguments and C-compatible callbacks, with no vendor structs in its header.
-Bind glue validates the engine destination against the one configured numeric
-peer, translates it privately, and calls only the connected UDP backend.
-Send has no caller-selectable destination at that backend boundary. Standard
-bind, OS TUN, UAPI and fd cancellation adapters stay out of the source list.
-
-lwIP types belong only in owner, packet, stream, datagram and resolver
-implementations, including private implementation headers. `pbuf`, `tcp_pcb`,
-`udp_pcb`, `ip_addr_t` and `netif` never appear in these common interfaces.
-No vendor allocator crosses into a caller; copy or release on its owning side.
+- `src/config.hpp` owns the validated snapshot. `internal/config.hpp` borrows
+  its fields, including keys. Only `internal/config_backend.cpp` uses sodium
+  internals for validation. Recheck [validation and key handling](api.md#validation-and-owned-configuration)
+  on every upgrade.
+- The tunnel owns the engine, stack owner, callback contexts and transmit
+  gate. The engine and owner exchange packets through callbacks. Neither
+  includes the other. The runtime cannot call back into orchestration.
+- Keep noisetun behind the engine's C bridge. The pinned `wireguard.h`
+  cannot compile as strict C++20. Use opaque handles, counted bytes and
+  C callbacks as in `cmake/probes/probe_bridge.{c,h}`. Exclude upstream
+  standard bind, OS TUN, UAPI and descriptor cancellation adapters.
+- Keep lwIP types and allocations on the stack side. Never expose a PCB,
+  pbuf, netif, vendor allocator or OS handle in the public API.
 
 ## Data, threads and lifetime
 
-| Interface | Owner and permissible calls | Buffer and callback lifetime |
+| Owner | Responsibility | Lifetime |
 | --- | --- | --- |
-| Types, config, policy | Value checks may run on caller threads, without I/O | Network-order address octets, host-order port and monotonic nanosecond deadline. Public caller buffers are borrowed only during validation/open. Validate bounded arrays into an owned `ConfigSnapshot`; its noncopyable secret storage wipes transferred and released buffers. Internal `ConfigView` copies only metadata and spans into that snapshot, including keys; those spans remain valid while the snapshot lives. Reject scoped addresses until a scope contract exists. |
-| Tunnel | Open/close serialized on a control thread; flow operations may come from caller threads while open | Owns the immutable validated snapshot, owner, engine and transmit gate. Keeps snapshot-backed views alive through owner/engine shutdown and joins; it never duplicates secret arrays in another config value. Contains all exceptions at future C entry points; status errors never cause host fallback. Closing rejects new commands, then closes and drains transmit admission before engine stop. |
-| Packet | Exactly one owner; move into each bounded queue | `Packet::copy` checks caller limit before allocation; span from `bytes` is borrowed until move/destruction. Every submit/receive consumes even when rejected. Queue admission enforces both packet and byte budgets. No retained app span. |
-| Owner | One stack worker owns every lwIP object and timer; caller threads use only the command facade | Copies write/name inputs before return. Outputs are copied within read; count is zero on failure. Generation-checked flow IDs prevent stale reuse. Every transmit, including timers and queued work, passes through the tunnel-owned gate. Receive queues owned authenticated packets; never calls lwIP on engine workers. Resolve completion and flow data remain owner-owned until consumed/cancelled. |
-| Engine | Control thread starts/stops; stack owner submits only through the tunnel gate; vendor workers invoke receive | Start owns transport preopen. Copies of `ConfigView` borrow the tunnel-owned snapshot; any required vendor-owned key state must have explicit teardown/wiping at its adapter. Submit never overlaps start/stop. Receive callback consumes an authenticated packet and queues it without app/lwIP calls; owner ingress and snapshot remain alive until engine join. Catch allocation/other exceptions before returning through C. Workers never invoke lifecycle operations. |
-| Platform runtime | Native owners remain opaque; only internal adapters use them | No descriptors, pthread objects, native address structs or system error numbers cross common headers. No generic host connect, resolver, caller transport hook or bypass. |
+| Caller | Supplies valid input and output buffers | Borrowed for the call. Join users before release. |
+| Tunnel | Owns configuration, engine, stack owner and transmit gate | Keep the snapshot through both joins. Never move a running object. |
+| Stack worker | Owns lwIP objects, timers, flow permissions and queues | Copy caller data. Retire callbacks before freeing their contexts. |
+| Engine workers | Deliver authenticated packets to bounded ingress | Never call lwIP or app code. Keep ingress alive through engine join. |
+| Platform backend | Owns native resources | Keep OS types and native errors private. Cancel and join before destruction. |
 
-Facade move operations require stopped objects with no concurrent operations;
-active callback contexts have stable addresses. The control thread owns the
-facades through shutdown. Destructors and stop/close are nonthrowing. No thread
-may close or destroy an object concurrently with another facade operation;
-the tunnel's close gate first prevents admission and settles callers. A failed
-start unwinds acquired resources in reverse order and leaves the object stopped.
-Read, dial, DNS and cancellation completion semantics will be specified by
-their behavior milestones; these declarations do not claim those behaviors run.
+Each packet has one owner. Moving or destroying it invalidates borrowed
+spans. Submit and receive consume it even on rejection. Bound queues by
+both packet count and bytes.
 
 ## Operation traces and deny points
 
-1. **Open:** C entry validates input shape → portable config validation copies
-   bounded immutable values → owner initializes raw stack and bounded queues
-   with tunnel transmit gate closed → `Engine::start` preopens/checks one
-   pinned-peer UDP transport through the platform runtime, installs C bridge
-   callbacks and starts workers → tunnel opens transmit gate and publishes
-   readiness. Early owner output is rejected with closed status. Any failure
-   closes only acquired resources and publishes no usable tunnel. The pin's
-   `wg_device_up` alone is not proof of bind startup.
-2. **Dial/write:** C facade → tunnel admission → destination policy (empty
-   routes, excluded destination or omitted family means denied) → owned bounded
-   command → single owner → raw TCP/UDP → owned IP packet → tunnel transmit
-   gate → engine queue →
-   noisetun → checked bind glue → connected UDP to the pinned peer. The lwIP
-   worker never calls a host TCP or resolver API.
-3. **DNS:** copied bounded name → owner resolver state → configured numeric
-   DNS endpoint checked by the same policy → inner UDP/TCP path above. A/AAAA
-   replies stay in owner state and become typed addresses; failure is an error,
-   never a host resolver request. lwIP DNS is disabled until its release gate
-   and designated DNS milestone are resolved.
-4. **Receive:** pinned source → engine authentication and AllowedIPs → receive
-   callback transfers owned IP bytes to bounded owner ingress → checked inner
-   packet/source → owner worker → existing matching flow/resolver → copied
-   caller output. Drop unsolicited, malformed, excluded and overflow traffic.
-5. **Cancel:** caller ID → tunnel admission → owned cancellation command →
-   owner generation check → close that flow/resolver state and settle pending
-   work. It does not close unrelated app sockets or the process transport.
-6. **Shutdown:** control thread closes caller admission and settles active facade
-   calls → tunnel atomically closes transmit admission and waits for all admitted
-   `Engine::submit` calls to return → late owner callbacks (including timers,
-   queued work and cleanup output) consume/drop their packet with closed status,
-   without entering engine → `Engine::stop` cancels TUN/bind waits, joins engine
-   workers and stops receive callbacks → close device and invalidate its pointer
-   → owner drains/releases stack objects on its own thread, wakes and joins →
-   destroy gate, queue and callback contexts → release remaining runtime resources.
-   Owner ingress stays alive and bounded/rejecting through engine join. The gate
-   and callback contexts stay alive through owner join; the gate wait must not
-   hold any lock needed by submit completion or receive. No callback blocks on
-   another queue; failed admission drops/returns status. Never call device close
-   from a worker, callback or while holding a queue lock. Partial-start cleanup
-   uses the same order for whichever components were acquired.
+1. **Open.** Validate and copy configuration. Start the owner with transmission
+   disabled. Check the pinned UDP bind, install callbacks and start the device
+   and workers. Only then enable transmission and publish the handle. On
+   failure, unwind acquired resources in reverse order.
+2. **Send.** Check the family and routes before allocating a flow. Send raw
+   IP from lwIP through the transmit gate and engine queue. The connected
+   UDP backend can send only to the configured peer.
+3. **Resolve.** Send a bounded DNS query over inner UDP to the configured
+   resolver. Recheck the returned addresses. Never call host DNS.
+4. **Receive.** Check the outer source, authentication and AllowedIPs.
+   Queue the inner packet for the owner. Drop malformed, unsolicited,
+   excluded or excess traffic.
+5. **Cancel.** Wake waiters for the affected flow or tunnel. Keep the
+   callback contexts alive. Leave unrelated sockets alone.
+6. **Close.** Stop new calls, cancel flows and settle admitted calls. Drain
+   the transmit gate before stopping the engine. Join engine workers before
+   removing ingress. Clean up the stack on its owner thread and join it.
+   Never close the device from a callback, worker or locked queue.
 
 ```mermaid
 sequenceDiagram
@@ -176,14 +113,12 @@ sequenceDiagram
 
 ## Vendor platform exceptions at the locked pin
 
-This child changes no vendor sources. Rechecked noisetun
-`ce8beedaca9533f500501e3037c7e74c171f74bb` against the accepted inventory in
-`docs/dependencies.md`. `src/device/wg_device.c:368-382` ignores negative bind
-open returns; production must preopen/check transport or carry a reviewed
-isolated lifecycle patch. At `:550-594` bind cancellation precedes worker
-joins, and `:1011-1045` TUN cancellation precedes joins and close. Supply both
-cancel callbacks; they wake without freeing. `wg_device_close` frees its
-handle; clearing the adapter's pointer is required.
+At noisetun `ce8beedaca9533f500501e3037c7e74c171f74bb`,
+`src/device/wg_device.c:368-382` ignores negative bind-open results.
+Open and check the transport before calling `wg_device_up`. Supply both
+cancellation callbacks. Bind and TUN cancellation precede their worker
+joins (lines 550–594 and 1011–1045). Wake waiters without freeing storage.
+Clear the pointer after `wg_device_close`, which frees the handle.
 
 Vendor C retains pthread locks/threads/condition variables, monotonic and wall
 clocks, Linux futex worker waits and eventfd SPSC wakeups, CPU topology/affinity,
@@ -259,10 +194,9 @@ UDP operation, or join while holding admission, transmit or queue locks. The
 transmit close-and-wait releases its own lock while waiting for admitted submits.
 Shutdown first prevents new work, requests cancellation/wakes blocked operations,
 joins threads, then closes UDP and destroys events/locks/cancellation/clocks in
-reverse acquisition order. It retains the L3.1 transmit-gate and ingress lifetime
-rules. Partial startup follows that order for acquired objects only.
+reverse acquisition order. Partial startup follows that order for acquired objects only.
 
-## In-memory runtime evidence and reuse
+## Testing with the in-memory backend
 
 The fake backend exists only in `tests/platform/fake_runtime.cpp`, built as
 `wgc_test_fake_runtime` inside `if(BUILD_TESTING)`. A private compile definition
@@ -286,25 +220,16 @@ cannot make them repeatedly wake each other. Registration waits have a two-secon
 Each held operation has a scope cleanup that releases/cancels before joining,
 including assertion failure; every case verifies zero owners and waiters remain.
 
-`shared_contract.cpp` contains six cases using only runtime functions: clocks,
-thread join/exception containment, scoped locking, wake-before-wait,
-cancel-before-wait and invalid UDP arguments. Rebuild those cases against each
-native implementation as it lands; UDP validation then belongs to its authorized
-native socket lane. `fake_contract.cpp` adds twelve deterministic fake-specific
-cases for virtual clocks, wake/cancel during event/UDP waits, exact expiry,
-shared cancellation across waits, lock contention, scripted peer filtering,
-truncation, invalid datagrams, same-peer socket/lifetime isolation and all
-seven resource acquisition failure positions. Its controls are test-private;
-native lanes need their own injection/peer fixture for equivalent scenarios.
+Run the six shared cases in `shared_contract.cpp` on each backend. They
+cover clocks, join and exception handling, scoped locks, early wake and
+cancel signals, and invalid UDP arguments. The twelve fake-specific cases
+add virtual time, contention, filtering, truncation, isolation and seven
+acquisition failures. Reproduce these conditions with native fixtures too.
 
-The fake archive passes an `nm` check for zero named network or direct syscall
-imports. The executable additionally links fail-closed wrappers for socket,
-send/receive, resolver and direct syscall APIs and reports zero attempted calls
-in every runtime case. A separate positive guard test calls socket and verifies
-interception with one attempt, without forwarding to libc. The wrappers use the
-Linux x86_64 ABI and are test-only. This is source/link/runtime API evidence for
-the in-memory suite, not a kernel syscall trace or the later production egress
-guarantee; strace is unavailable here. No host socket is opened by this suite.
+The fake archive must have no network or direct syscall imports. Test
+wrappers count attempted calls and block them before libc. A positive control
+must intercept one socket call. Use [guest tests](verification.md) to observe
+the actual application.
 
 ## Build boundary rules
 
@@ -352,29 +277,15 @@ native/vendor definitions leaking into common compile commands. It checks actual
 generated commands in addition to CMake properties. Use Ninja with compile
 database export for this phase.
 
-When a production static target exists, call
-`wgc_add_production_archive_check` for it. It requires the selected production
-backend and checks archive members/demangled symbols for known fake runtime,
-test controls and network wrappers. This hook is already exercised on an
-isolated composition fixture archive, including Release and deliberately
-contaminated inputs. Static-core attaches this same hook to the actual
-`wireguard-client` STATIC target, including builds with testing disabled. The
-hook's CTest inspection runs when testing is enabled; source/backend composition
-checks remain active in production builds. Shipping readiness remains subject
-to the release gates in `docs/dependencies.md` and the later integration gates.
+Attach `wgc_add_production_archive_check` to the static target. It checks
+backend selection and rejects fake objects, controls and network wrappers.
+Source and backend checks also run with testing disabled.
 
-Twenty-seven fixture cases exercise clean composition, poisoned build-host fields,
-unsupported target OS/architecture/pointer size, an actual packing ABI mismatch,
-POSIX/Windows includes, native conditional/type leakage, adapter include and
-resolver leakage, common resolver/POSIX/Windows imports, unregistered source,
-backend combinations and omission, fake production selection, private-setting
-leakage, C/C++ language overrides, GNU extensions and test-object archive
-contamination. Clean fixtures compile separate C17 vendor/bridge units and
-C++20 common/adapter/backend/consumer units; their seven checks verify both
-linking and archive inspection. Fixture functions are test composition tags,
-not runtime implementations or platform stubs. Negative cases must fail at the
-intended phase with their named diagnostic. Their configure/build/check logs and
-exact command arguments remain in each build's `boundary-*` directory.
+The 27 fixtures exercise target and ABI mismatches, private settings,
+language modes, forbidden includes and imports, missing registrations,
+backend selection and contaminated archives. Each negative case must fail
+at the expected phase with the expected diagnostic. Look in `boundary-*`
+under the build directory for commands and logs.
 
 ## Local interface, runtime and boundary checks
 
@@ -386,16 +297,9 @@ ctest --test-dir /absolute/scratch/platform-debug --output-on-failure \
   --no-tests=error -L portability
 ```
 
-Repeat with Release and a separate build directory, and with Clang where
-available. Sixteen independent C++ header consumers, four C/C++ bridge-header
-consumers, one value/ownership test,
-six shared and twelve fake runtime cases, a positive network guard check and a fake
-archive import check remain registered. Three actual source/command/object
-boundary checks plus five API/config/policy/packet-validation common-object import checks and 27 fixture
-cases bring the portability suite to 76 tests. They establish
-interface isolation, in-memory runtime behavior and build boundary enforcement;
-they do not execute the declared tunnel, stack, packet, engine or a native UDP
-implementation. Run this accumulated portability suite after each later change.
+Repeat in a separate Release directory and with Clang. The standalone
+project checks headers in isolation, import boundaries, shared contracts
+and both backends. Run the top-level suite separately for the full tunnel.
 
 ## Linux runtime primitives
 
@@ -425,30 +329,14 @@ succeeds. Descriptor and allocation pressure map to `exhausted`, permissions to
 `system_error`. Partial state is released before returning and initialization
 may be retried. Cleanup requires quiescence and follows cancel → join → destroy
 event/cancellation/lock/clock; it never closes an application-owned descriptor.
-No engine portability patch is necessary for these primitives; vendor pthread,
-futex, timer and eventfd assumptions remain isolated and retain the accepted
-device-probe and future lifecycle gates.
+Vendor pthread, futex, timer and eventfd assumptions stay inside the adapter.
 
-Run the native primitive lane with the platform configure/build above, then
-`ctest --test-dir /absolute/scratch/platform-debug --output-on-failure
---no-tests=error -L linux-port`. Five shared cases cover clock ownership, thread
-join/exception containment, scoped nonrecursive locking, wake-before-wait and
-cancel-before-wait. Seven native cases cover signal/cancel during poll, one
-cancellation waking multiple events, injected EINTR with original-deadline
-expiry, descriptor zero/reuse, failed startup/retry, and move/repeated wake
-cleanup. The interruption is deterministic linker-level fault injection, not
-an installed signal handler. A thirteenth check inspects actual `nm`/`readelf`
-imports: only libc, libstdc++, libgcc_s, optional libm and legacy pthread/rt
-system libraries are permitted for an ordinary probe. Required primitive
-imports are checked on the actual backend object before executable sanitizer
-interposition. The Clang ASan/UBSan test lane additionally permits glibc's
-libresolv only when that backend object imports `__asan_init`; this dependency
-belongs to the test instrumentation, not the ordinary backend. Current glibc resolves pthread/clock services
-in libc. There is no third-party runtime, driver, privileged capability or
-daemon requirement. These checks do not claim UDP or tunnel behavior or syscall
-confinement.
+Run `ctest --test-dir /absolute/scratch/platform-debug --output-on-failure --no-tests=error -L linux-port`
+to check native clocks, threads, locks and cancellation. The tests interrupt
+poll, reuse descriptor zero and inject startup failures. Verify that retries
+keep their original deadline and restore the descriptor count.
 
-## Native Linux shutdown qualification
+## Linux shutdown tests
 
 The same `linux-port` CTest label also runs three cases from the test-only
 `linux_shutdown` executable. They use the actual backend, with a linker poll
@@ -483,15 +371,6 @@ a handler. These native tests establish primitive lifetime isolation, not a
 library UDP transport or an egress guarantee. The native imports probe remains
 separate from application socket/signal calls in the shutdown harness.
 
-All 16 native checks run alongside the 76 accumulated portability checks,
-including both pure policy objects' import checks, for 92 standalone tests in total.
-The standalone project also configures/builds with `BUILD_TESTING=OFF`:
-source registration remains complete while fake backends, native runtime test
-harnesses and their wrappers are absent from its compile graph and output
-artifacts. The sixteen C++ header consumers, four bridge-header consumers, value
-consumer, common probe and five common API/config/policy/packet-validation
-objects remain compiled: 27 units in this OFF lane.
-
 ## Private lwIP clock adapter
 
 `src/internal/lwip_clock.*` implements only the upstream `sys_now` timer hook,
@@ -513,23 +392,10 @@ the offline build recipe and single-archive, symbol-isolation and consumer audit
 
 ## Pure inner policy
 
-`src/policy.cpp` consumes only the portable snapshot view and value headers.
-Its network-order CIDR checks, local-source admission and bounded engine
-AllowedIPs output use no runtime or vendor service. `internal/policy.hpp` remains
-one of the independently compiled private interfaces. The top-level `policy`
-CTest label exercises the address decision table, owned normalized snapshots,
-resolver denial and parity with the locked engine's actual IPv4/IPv6 trie through
-a test-only C bridge. It opens no sockets. Common-object import checks apply in
-both the standalone and top-level builds; production OFF still compiles and
-archives policy while excluding the tests and bridge. Native packet, flow,
-engine lifecycle and future-platform qualification gates remain required.
-
-Route admission is invariant under host-bit normalization. IPv6 prefixes wholly
-inside mapped `::ffff:0:0/96` or scope-dependent `fe80::/10` are rejected;
-broader prefixes such as `fe80::/9` and `::/0` are admitted even if their supplied
-representative has mapped/link-local bits. Concrete addresses remain subject
-to the full unicast checks, so those broader routes never admit mapped or
-link-local destinations or local sources.
+`src/policy.cpp` checks normalized prefixes and exact local sources without
+I/O. Apply the [same address rules](api.md#inner-address-policy) before
+creating flows and on packet input and output. Keep outer peer permission
+separate. Recheck the engine trie against the normalized snapshot on upgrades.
 
 ## Checked IP envelopes and flow admission
 
@@ -577,14 +443,9 @@ Flow retirement clears metadata, and a reopened tuple permits no RX before new T
 WireGuard replay checks and TCP sequence/checksum validation remain in their
 respective layers; UDP tuple permission does not prove message freshness.
 
-Only saturating counters for admitted packets and sanitized drop reasons are
-retained; no address, payload or key enters a diagnostic. Tests exercise both
-families/directions, valid and malformed headers, MTU edges, flow registration,
-unsolicited opens, related errors and 32,000 deterministic mutated-length checks
-against exact-sized buffers, including the Clang ASan/UBSan lane. These are local
-synthetic checks, not a tunnel, peer, flow-delivery or leak guarantee. Actual
-owner/engine wiring, protocol enablement and all dependency release gates remain
-required by later milestones.
+Diagnostics keep saturating counts and drop reasons only. The policy tests
+exercise both directions and families, MTU edges, related errors and 32,000
+deterministic length mutations on exact-sized buffers, including ASan/UBSan.
 
 ## Connected Linux outer UDP and engine bind
 
@@ -640,54 +501,17 @@ This avoids reusing a descriptor or callback context while a worker still holds
 it. Tests repeat cancel/join/close and check descriptor counts; they never race
 descriptor destruction with receive.
 
-The `outer-udp` CTest label runs each loopback family independently, shared UDP
-arguments, partial socket startup/retry, nonblocking pressure, short sends,
-lost descriptors, interrupted deadlines, cancellation and 100 close cycles.
-The native vendor-table driver exercises open/send/receive/cancel/close for both
-families, including cancellation of an observed blocked recv. Tests also
-verify ordered distinct TX datagrams through the real C table, counts
-1/3/128, invalid counts and later elements with zero OS attempts, and partial
-batch pressure, permanent failure and cancellation with no suffix or retry.
-Linker wrappers inject faults and observe entry to poll only in test executables. These are
-local synthetic transport/callback checks; no WireGuard handshake, remote peer,
-inner traffic or independent egress observation is claimed. All dependency
-release blocks and later engine/integration gates remain required.
+Run the `outer-udp` tests separately for IPv4 and IPv6. Check partial
+startup, interrupted waits, blocked receive cancellation, pressure, short
+sends and 100 close cycles. Exercise batches of 1, 3 and 128 datagrams.
+An invalid element anywhere in the batch must prevent all sends.
 
-Endpoint enforcement has a separate `outer-udp` lane for each family. Two actual
-loopback endpoints observe arrivals while the real vendor table receives changed
-address, port, family, zero-port and unknown-family destinations. Each case
-records seven callback requests, five rejections, two socket sends and two
-arrivals at the pinned endpoint, with zero arrivals at the other endpoint.
-Ten off-peer replies to the client's actual ephemeral tuple leave an observed
-receiver blocked; the pinned reply then completes it with the original tuple.
-These checks use synthetic bytes and retain counters only.
-
-Because a connected Linux socket already filters other peers, separate test-only
-recvmsg wrappers mutate source metadata after an actual valid receipt. Address
-(with the correct port), port, family and a short returned address length each
-have independent cases for both families; IPv6 also tests a nonzero scope.
-Each corrupted receipt must be discarded without changing caller bytes or count,
-then the original valid source must still succeed. Four IPv4 and five IPv6
-mutations therefore exercise the backend's own comparisons independently of
-kernel filtering. No source mutation hook is compiled into production objects.
-
-Test-only linker instrumentation counts attempts before libc and verifies one
-family-specific UDP socket and one connect to the immutable tuple. Separate
-positive controls prove that forbidden TCP and resolver operations are caught
-without forwarding them. The real production callback paths then require zero
-alternate-transport or resolver attempts. An import audit checks the backend's
-actual connected-UDP services, rejects alternate socket/resolver/direct-syscall
-imports, and applies the portable import check to both C++ and C bind glue.
-These are API/link controls, not arbitrary-code confinement or a syscall trace.
-
-Actual socket shutdown separately tests failure from send and receive. The
-descriptor remains owned until normal close, so the test cannot reuse its number
-under a live receiver. The callback reports an error, latches failure and cancels;
-later open/send requests make no new socket, connect, send or resolver attempt.
-No post-failure payload reaches the peer. Shutdown completes within one
-second and descriptor counts return to baseline. The owner still must cancel
-and join users before releasing resources; no transport recovery or host fallback
-is introduced.
+Test the connected socket and adapter separately. Linux filters packets
+from other sources before delivery, so use the test wrappers to exercise
+the adapter's own checks. Count attempts before libc and verify receipts
+at the peer. On send or receive failure, keep the descriptor until normal
+close. Check that subsequent bind calls make no network attempts, shutdown
+finishes within one second and descriptor counts return to baseline.
 
 ## Bounded inner packet adapter
 
@@ -753,20 +577,9 @@ cancellation without reacquiring a worker lock; control cleanup purges any
 remaining queue storage after users settle. Internal wake functions are required
 to be nonwaiting and cannot call application code.
 
-The `packet-loop` label currently covers chained pbuf copying and release,
-MTU/MTU+1, policy denial, independent packet/byte pressure, byte-ring wrap,
-engine offset/batch conventions, empty ingress, allocation-failure cleanup and
-observed close races. A contention test pauses a worker after actual queue-lock
-acquisition and requires valid/invalid output, dequeue and a faulted owner
-try-lock to complete before release. Refused output changes neither permission
-metadata nor queue contents. A valid differentiated multi-entry vendor write
-checks complete and partial admission, FIFO prefixes, exact dropped suffixes
-and buffer reuse immediately after callback return. The close tests pause
-callback admission before its queue lock and observe the actual native wait for
-an empty read. Every hold is released and every user joined, including failure.
-Tests use synthetic bytes and intercept host networking.
-Real engine orchestration and all dependency/network qualification release gates
-remain required.
+The `packet-loop` tests exercise chained pbuf copying, buffer ownership,
+capacity limits and cancellation. Include both queue pressure and contention
+when testing a port.
 
 ## Single raw-IP stack owner
 
@@ -777,7 +590,7 @@ then initializes lwIP once. Later lifetimes reuse private stack globals and call
 `sys_restart_timeouts` on the new owner before processing work. All owner-scoped
 timers are removed with their exact callback/context pair before that context is
 destroyed. No owner context survives in the global timeout list. Stack-internal
-cyclic timers have static contexts; later flow modules must close all their PCBs
+cyclic timers have static contexts; flow modules close their PCBs
 on owner before teardown. Clock errors latch a cause and stop processing; no wall
 clock or host timer fallback exists.
 
@@ -792,9 +605,7 @@ TUN ring. The move-only policy ticket commits its signature, reply permission
 and transmitted count only after allocation and gate/queue admission succeed.
 Discarded tickets leave the previous admitted signature intact. Closing the gate
 rejects output without entering that ring or enabling a reply. No direct
-owner-to-engine bypass is installed. Actual TCP/UDP/DNS facade definitions remain
-in their later milestones; the private actor-only permission/IP/timer primitives
-are neither raw sockets nor exported C operations.
+owner-to-engine bypass exists. Only the owner works with raw IP and timers.
 
 Commands own their counted payloads and occupy at most the configured packet
 and byte limits, independently of the two packet rings. `post` consumes its
@@ -828,23 +639,11 @@ a retry deadline nor a wake loop. This also covers a worker paused indefinitely
 while retaining a queue lock: timers and commands continue on owner, and actual
 release supplies the wake without another packet or caller notification.
 
-The owner tests intercept every first-party stack entry, route/output callback
-and timer callback and require owner thread identity. Custom-pbuf test allocation
-has an exact release callback, exercising real successful stack consumption,
-input errors and allocation failure without cross-thread frees. Tests also cover
-32-bit millisecond wrap with virtual monotonic time, sustained command/input
-producers while a timer expires, both command caps, idle waits, wake-before-wait,
-TX-read/stats contention with pending and empty RX, clock/handler failures,
-single-owner admission and twenty stop/start cycles with timer cancellation.
-Fault cases cover both output-copy allocations, gate refusal and real TUN queue
-pressure before first and subsequent sends, related-ICMP signature preservation,
-valid recovery, ordered ready/cancelled commands, exact timer boundaries and
-preemption after the sleep query. Test observer notifications synchronize with
-their predicate-wait mutex; repeated focused runs retain every execution result.
-All holds have bounded cleanup and joined users. These are native local stack
-checks, not a live tunnel, TCP/UDP flow or independent-peer qualification.
+The owner tests check thread affinity, denied packets, timer progress,
+queue contention and shutdown. Test timeout handling across clock wrap
+and long scheduling gaps.
 
-## Real device lifecycle wiring
+## Starting and stopping the device
 
 `lifecycle_api.cpp` and `tunnel.cpp` implement the C lifecycle with a separate
 atomic process slot, an owned validated snapshot and a serialized control path.
@@ -884,16 +683,12 @@ secret, and calls the normal engine close to clear pending handshakes/keypairs
 and release vendor resources. Temporary bridge key copies and status structs
 use sodium_memzero on every path. No key or packet data enters diagnostics.
 
-The `lifecycle` CTest lane provisions a separate loopback peer process with
-disposable identities in `tests/integration`, using only keepalives for traffic.
-It covers a real handshake in inline and worker modes, optional PSK, wrong key,
-silent peer, concurrent opens, strict status layout and startup resource faults.
-The peer's pipe coordination belongs only to the harness. These are local same-
-engine feasibility checks; standalone cross-implementation interoperability,
-application flow delivery and independent egress observation remain later gates.
-All security/release blocks in `dependencies.md` remain in force.
+The `lifecycle` tests use a separate loopback peer and disposable keys.
+Check inline and worker handshakes, optional PSK, wrong keys, silence,
+concurrent opens, status layout and startup faults. Use [the independent
+peer](peer.md) to test interoperability.
 
-## Teardown and generation qualification
+## TCP ownership and shutdown
 
 The numeric TCP adapter `src/stream.cpp` owns every PCB operation and callback
 on the stack owner. Its portable `stream.hpp` exposes only counted borrowed
@@ -901,119 +696,54 @@ buffers, absolute deadlines and retained private storage. The C entries in
 `stream_api.cpp` retain the tunnel reference through flow release; close detaches
 callbacks, aborts PCBs and retires packet permissions before destroying owner
 state. Error callbacks clear the already freed PCB. Read/write/dial waiters use
-separate portable events and sticky terminal state. At most 32 contexts each
-hold a 16KiB receive ring and a 4096-byte owned write ring. Only consumed receive
-bytes are credited. Owner contention schedules a one-millisecond retry only
-while a caller holds stream/admission state; idle streams add no polling tick.
-Dial uses atomic counted admission to pin its owner generation without holding
-control. Stream-slot admission retries a nonwaiting mutex attempt on private
-one-millisecond waits capped by the original deadline. At most 32 factories
-may own these temporary waits (64 additional Linux wake descriptors); a further
-contender reports resource exhaustion. Wake owners close before their admission
-permit is reused. A 33-caller held-owner test checks exact resource/cancel/NULL
-outcomes and descriptor return before releasing the owner. Parent interruption is
-checked on each retry and through dial completion; expiry never reacquires the
-stream mutex held by owner callbacks. Zero/50ms regressions hold status control,
-owner slots and tcp_connect stream locks, release an already-expired native
-wait while the owner remains held, interrupt retries with close/cancel and
-verify NULL failure outputs plus clean retry/new-generation admission.
-Tunnel admission counts each dial/read/write through result publication. Close
-rejects new calls, cancels streams and waits for admitted calls before teardown;
-an observed held result verifies that close cannot return ahead of settlement.
-The final call notification precedes the final active-count decrement, so close
-cannot reset its event while a completing call still uses it. A held notification
-regression exercises that exact order. Connected callbacks check their original
-deadline before publishing readiness; one atomic dial outcome serializes expiry,
-cancel/error and success publication. Tests hold the callback across expiry or
-cancellation and hold on-time readiness before cancellation, then release and
-settle every actor, require NULL failure outputs and recover more than 32 slots.
-Tunnel release closes runtime resources immediately; retained stream references
-preserve their bounded closed contexts and parent storage and cannot prevent a
-new generation opening. Each generation keeps at most 32 contexts charged,
-including retained canceled/reset handles: 640KiB of payload rings, fixed
-metadata/mutex/clock owners and 128 Linux wake descriptors. Owner detaches PCBs
-on retirement; it does not recycle a retained context's slot. Final reference
-release makes a retired slot reclaimable at the next dial without timer work.
-Unpublished failures with no started PCB can also be reclaimed directly; any
-started PCB/callback/permission cleanup remains owner-only and is explicitly
-woken. Tests freeze owner outside stack/timer work, release a charged terminal
-handle and exercise 64 unpublished failures in that same slot before resuming
-owner. Canceled and reset variants both exceed 32 lifetime successes with a
-fixed descriptor/resource count and reject further retained allocation.
-Successful writes copy an exact positive prefix at caller admission; failed
-writes leave no pending owner acceptance. Queue/control admission does not wait
-behind a held internal control mutex. Queue-lock contention uses nonwaiting
-attempts and finite one-millisecond event waits capped by the original deadline.
-Read and write use the same acquisition path before inspection and after an
-expired wait; neither can block behind a held caller/owner queue mutex. Held
-writer, owner and post-timeout read cases verify zero/50ms/cancel outcomes with
-untouched output buffers; the actual retained-pbuf refusal proof remains separate.
-Cancellation publishes its sticky state and wakes callers without waiting for
-the queue lock; a successful atomic ready observation commits the prefix before
-any later cancellation. Incoming IP pbufs use the fixed RX pool independently
-of the 64KiB TX heap.
-Heap-backed RX can drop ACKs/data when 32 queued TCP writers fill that heap,
-so outgoing packets alone use PBUF_RAM. A controlled test fills the actual
-heap, proves an ACK-sized RAM allocation fails, and processes a payload through
-PBUF_POOL before freeing the pressure. The aggregate lane stages 4096 bytes
-with a distinct pattern on each of 32 streams, observes ERR_MEM on every flow,
-and releases all writes
-together, verifies exact per-stream data/credit and rejects duplicate trailing
-bytes. Both sequential and 32-concurrent-reader variants retain their 12s call
-budgets and 180s watchdog; test-only counters expose RX allocation drops and
-peer queue/refusal/backoff state.
-Owner splits queued bytes by actual send space, copies
-into lwIP, and rearms a refused write through sent/poll callbacks. Ordinary data
-progress signals only the affected read/write event; terminal failure wakes all.
-Private payload-free snapshots count accepted/submitted/received/consumed/credited
-bytes, peaks, refusals and memory pressure. At most 32 streams own 640KiB of
-payload rings in total; fixed vendor pools remain an additional shared bound.
-The focused flow lane starts two numeric dials together; the peer holds its first
-SYN-ACK until a distinct second client tuple arrives, then releases both before
-two simultaneous 2MiB patterned echoes or the small-window case. Other cases exercise a slow
-1MiB reader plus an independent 64KiB probe, real 4096-byte Linux UDP buffers
-with a test peer advertising 512-byte windows, forced tcp_write ERR_MEM,
-short/zero/timed writes, same-direction busy, held queue/control mutexes,
-and all 32 occupied stream slots. Fairness requires the effective TCP receive
-window (10880 bytes, smaller than the physical 16KiB ring) to be full, with zero
-application consumption/credit, full queued writes and an observed zero TCP
-window before the independent probe. During-probe samples verify that receive
-window and credit remain stalled while the other flow completes within 8s.
-Receive contention retains the exact pbuf,
-retries it through lwIP and credits only consumed bytes; the regression checks
-that retained buffer is freed once. Test-only holds always release before joins.
-The standalone portability project isolates the new stream and handle headers,
-including its testing-OFF compilation lane. The `streams` lane uses a separate
-unprivileged loopback peer process with ephemeral keys and the public C echo
-example, without the Unix fixture runner. It checks connect failures, in-flight
-cancel/close, parent retention, exact 4096-byte comparisons and engine counters.
-Reordered traffic uses an observed peer-side packet hold/release and actual TCP
-retransmission. The explicit `TCP_QUEUE_OOSEQ=0` functional profile drops out-of-
-order segments; it is not security qualification or resolution of any release
-block. The close-direction lane exercises separate null-pbuf FIN under a held
-reader mutex, FIN with retained trailing payload, buffered reads before EOF,
-queued write-before-FIN ordering, explicit ERR_MEM and native TF_CLOSEPEND
-retries, crossing FINs, reset, interrupted reads/half-close and parent close.
-Null-pbuf EOF publishes atomically without acquiring the receive queue lock.
-After TX half-close, an occupied queue lock transfers closing payload pbufs
-to a bounded owner-held chain instead of leaving them in lwIP refused_data:
-a FIN ACK can retire that PCB before lwIP retries refused data. EOF is hidden
-until the chain is copied into the receive ring, and pbufs are freed exactly
-once without premature credit. Uncredited payload is bounded by the effective
-receive window and fixed vendor pools, in addition to the stated ring storage.
-Existing pre-shutdown refused_data must drain before local FIN is enqueued.
-A half-close shares writer admission; its admitted request remains irreversible
-after a timeout, while success means FIN was queued, without waiting for ACK.
-LAST_ACK retirement reports ERR_CLSD, clears the already-freed PCB token and
-preserves orderly EOF/buffered payload. Before any later PCB access, the owner
-validates its address and callback argument against live active/TIME_WAIT lists.
-New/bound CLOSED PCBs have no timer and remain directly owned until connect.
-TIME_WAIT callbacks are detached; its argument remains only an identity marker
-while the manager retains charged stream state. Cancel/stop removes that PCB
-before state release. Silent timer/allocator retirement is detected without
-dereferencing a stale token. A controlled owner-thread test runs actual slow
-timers through TIME_WAIT expiry before the next drive and then dials again;
-retained handles continue to report EOF and cannot reach a new connection.
+separate events and sticky terminal state.
+
+### Deadlines and cancellation
+
+Count admitted calls through result publication. Signal completion before
+the final decrement so close cannot destroy the event during notification.
+Check the original deadline in the connected callback. Expiry, cancellation
+and publication compete for one atomic outcome. A canceled or expired dial
+must return NULL.
+
+Use nonblocking queue locks and retry after at most one millisecond, capped
+by the original deadline. Commit byte ownership atomically. Never let a
+timed-out write succeed later. Signal only the affected direction on progress
+and both on terminal failure. A released terminal slot is reusable once the
+owner detaches its PCB and retires its permissions. Retained handles still
+count against the [per-generation limits](limits.md).
+
+### Flow control
+
+Use PBUF_RAM for TX and the fixed PBUF_POOL for RX. Otherwise 32 busy
+writers can exhaust the 64 KiB heap and block the ACKs needed for progress.
+Submit only what fits in lwIP's send space. Retry ERR_MEM on sent or poll
+callbacks. Credit only bytes the application consumes.
+
+Run the `streams` tests with simultaneous connections, 32 writers under
+pressure, reordering, held locks and short deadlines. The fairness case
+fills the effective 10,880-byte window of a stalled reader and requires
+an independent 64 KiB probe to finish within eight seconds. Verify exact
+payload and credit counts and free each refused pbuf once. With
+`TCP_QUEUE_OOSEQ=0`, out-of-order data needs retransmission.
+
+### FIN and PCB lifetime
+
+Queue FIN after accepted writes and after draining prior refused data.
+An admitted half-close survives timeout. While the receive queue is busy,
+keep closing payload in a bounded owner-held chain. A FIN ACK can retire
+the PCB before lwIP retries refused data. Delay EOF until the chain reaches
+the receive ring and drains. Never credit those bytes prematurely.
+
+LAST_ACK retirement reports ERR_CLSD. Clear the freed PCB token and keep
+buffered data and orderly EOF. Validate a PCB address and callback argument
+against the live active or TIME_WAIT lists before later access. New and
+bound CLOSED PCBs have no timer. Detach TIME_WAIT callbacks and retain
+the argument only as an identity marker. Remove the PCB before releasing
+state. Test timer expiry before the next owner pass and dial again while
+the old handle still reports EOF.
+
+### Draining the transmit gate
 
 Transmit admission and its active count share one atomic word. Submit makes
 one CAS attempt and uses the packet ring's try-lock path, without a blocking
@@ -1031,7 +761,7 @@ and closes listen PCBs on the owner thread. Owner-specific timeout/context pairs
 are removed. Static lwIP cyclic timers have no generation-owned context and
 are rebased by sys_restart_timeouts after one-time lwIP initialization. UDP
 contexts detach callbacks, remove PCBs and retire packet permissions before
-netif removal. DNS remains disabled and requires its designated later tests.
+netif removal. The library resolver uses connected UDP. lwIP DNS stays disabled.
 
 The exact noisetun peer/device release sites receive a small lifetime patch
 from `cmake/ports/noisetun/SecureTeardown.cmake`. It verifies both original file
@@ -1048,7 +778,7 @@ regression first reproduced eight retained allocations and five peer timer
 threads; the corrected same-fault run must restore the exact allocation/thread
 baseline and open/close a new generation under the same cleanup pressure.
 
-The native lifecycle teardown lane checks 1000 open/double-close cycles with
+The native teardown test checks 1,000 open/double-close cycles with
 fd, thread, tracked queue/pool allocation and secret-wipe baselines; 100 paired
 concurrent closes; partial staged-queue and timer failures; gate signal/wait
 failures during an observed held submit; a held canceled TUN callback that
@@ -1075,39 +805,11 @@ mutex can cause a callback to lose a message while the queue has space.
 Closing detaches all UDP callbacks and permissions
 before removing the netif, with the original snapshot alive through cleanup.
 
-The `datagrams-flow-ownership` lane uses the independently implemented local
-WireGuard Go peer from `tests/interop`. It tests zero-length, binary and exact
-MTU payloads, oversize rejection, FIFO boundaries, same-remote and routed-remote
-isolation, short and zero-capacity receive buffers and wrong sender ports at
-MTU 576/1280/1420. The independent peer logs only payload digests/counts and
-successful wrong-port injection counts. DNS in the library stays disabled.
-The pressure lanes reserve message/byte quotas together in one atomic word
-per direction, independently from packet/TCP storage. Logical UDP occupancy is
-at most 128 messages and 32KiB each way, with eight entries per flow. Only a
-queued message owns a reservation, released exactly once on submission,
-consumption, short-buffer drop or teardown. Counters and peaks contain no data.
-Per-flow input overflow drops immediately. Shared quota waits retry on bounded
-one-millisecond intervals capped by the original deadline, without cross-flow
-event ownership; idle flows add no tick. Owner sends at most one message per
-flow per turn, so UDP flood/pressure cannot monopolize stack processing.
-
-Controlled independent-peer cases inject a gap, duplicates, reordering,
-64-message floods, global message/byte pressure and delayed old replies while
-a concurrent TCP echo must keep progressing with exact bytes. Linker-only
-test instrumentation holds stack send pressure and observes actual native
-wait entry before flow cancellation or parent close. Cleanup releases every
-hold, joins users and requires fd/thread baselines. Additional cases exercise
-32 charged/retained contexts, actual recycled PCB addresses, stale callback
-injection and actual inner source-port reuse across fresh peer configurations.
-Within a generation the allocator never reuses ports 49152–65535 and fails at
-exhaustion. The exact-tuple/application freshness limit across same-identity
-reopens is explicit in `api.md`; UDP is not made reliable or replay-aware here.
-Cold-start lanes begin with UDP, without a TCP warmup. Harness readiness accepts
-partial JSON publication only within its bounded deadline, records actual
-working directories, and reaps both peer generations on all exits.
-
-These UDP ownership tests do not qualify independent egress or future OS targets.
-Dependency security release blocks remain in force.
+Run `datagrams-flow-ownership` against the [independent peer](peer.md).
+Check whole messages, source filtering, cancellation, pressure and delayed
+replies while TCP continues to progress. Repeat with UDP as the first flow
+and after reopening. See [UDP freshness](api.md#connected-udp) for the limit
+when a peer identity and tuple repeat.
 
 ## Static inner IPv6
 
@@ -1122,7 +824,7 @@ family; address order has no meaning. The common policy still checks local
 source, peer source, destination and tuple in both directions. No new backend
 operation or public ABI type is introduced.
 
-The opt-in `dual-stack` CTest lane runs TCP and UDP through the independent
+The optional `dual-stack` suite runs TCP and UDP through the independent
 WireGuard Go peer for all four inner/outer combinations and IPv6-only owner
 configurations with either outer family. Peer receipt hashes verify exact
 4096-byte TCP and 101-byte UDP delivery. Tests also exercise prefix denial,

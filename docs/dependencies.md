@@ -1,14 +1,8 @@
-# Locked dependency inputs
+# Build inputs and updates
 
-The [2026-12-28 configuration review](advisories.md) refreshes the published
-advisory assessment below. It distinguishes affected upstream versions from
-disabled paths in this exact build. It does not change a pin, clear the external
-engine-audit gate, or establish production readiness.
-
-Reviewed 2026-12-26 for Linux x86_64 feasibility. `deps.lock` is the authoritative
-machine-readable source identity and build-intent record. These inputs are
-approved for local feasibility work; production readiness remains blocked by
-the findings below. No cryptographic algorithms or protocol checks are changed.
+Use the archives and SHA-256 values in `deps.lock`. The table records the
+original Linux review on 2026-12-26. Read the [2026-12-28 advisory review](advisories.md)
+for the current build settings and remaining release blockers.
 
 | Input | Immutable identity | License and redistribution material |
 | --- | --- | --- |
@@ -54,84 +48,59 @@ ctest --test-dir /absolute/path/to/probe-build --output-on-failure \
   --no-tests=error -L engine-fit
 ```
 
-The standalone configure calls the gate before `project()`; missing or changed
-archives fail before language enablement, extraction or compilation. It never
-fetches or substitutes a system library. The clean test verifies all three
-archives. Three negative tests independently append bytes to a scratch copy of
-each archive, run the real configure entry point and require its named mismatch
-diagnostic and absence of generated build files. Each test uses a fresh owned
-directory and regular byte copies, so linked inputs and stale output symlinks
-cannot redirect the append into an original archive. A regression uses only
-disposable linked inputs, seeds stale output symlinks, invokes the corruption
-check twice and verifies every original hash and symlink remains unchanged.
-The archive hashes also bind the license files inspected in this review.
+CMake checks the hashes before compiler detection or extraction. A missing
+or changed archive stops configuration. The build never downloads a replacement
+or substitutes a system library. Start from verified archives in fresh scratch.
 
-This child introduces input verification only. Until the production build is
-added, each future build entry point must explicitly invoke the same gate.
-Extract only successfully verified archives into owned scratch. Never reuse a
-modified extracted source as a clean input or silently accept a changed hash.
+The negative tests corrupt regular copies of each archive. They check the
+diagnostic and confirm that no build files appear. A separate regression
+checks that symlinks cannot redirect writes into the original archives.
 
-## Intended static build
+## Static build
 
-Keep upstream C sources in C. The reference Makefile inventories 26 noisetun
-and 18 lwIP translation units; it is a feasibility starting point, not a
-production source list. In particular its `wg_bind_std.c` and test channel
-must be replaced by controlled production adapters. Do not copy fixture
-executables, test coordination or GNU socket wrappers into the library.
+Compile upstream sources as C. The reference fixture uses a different set
+of files. Keep test channels, socket wrappers and fixture programs out of
+the SDK.
 
 For noisetun retain C17, `_POSIX_C_SOURCE=200809L`,
 `WG_MEMORY_CONSTRAINED=1`, pthread support and the libsodium backend
 (`WG_USE_OPENSSL=OFF` in upstream CMake; no `WG_USE_OPENSSL` definition in a
 direct source build). Use target-local section flags and link `Threads::Threads`.
 Do not include OpenSSL, standard host bind, OS TUN or command-line tools.
-Exact API/link and worker requirements are the next device-probe gate.
 
 Build libsodium out of source with `--disable-shared --enable-static --with-pic`
 and ordinary `-O2`, retaining upstream runtime CPU dispatch and checks.
 Do not use `-march=native`, custom crypto flags or `--enable-minimal` without
 separate API coverage. Use ccache for compatible compilation when available.
 Run upstream `make check`, then link the exact installed `libsodium.a` path.
-`pkg-config --libs` or bare `-lsodium` can select a shared library and is not
-the production closure rule. The current host's libsodium 1.0.18 smoke result
-is historical toolchain evidence, not this dependency selection's runtime proof.
-Compatibility with the pinned engine must be established by the L2.2 native
-C/C++ probes before the dependency set is considered integration-ready.
+Avoid bare `-lsodium`, which can select a shared library. The baseline
+preflight used the host's 1.0.18. The SDK pins 1.0.23.
 
-lwIP uses an explicit project-owned `lwipopts.h`, `NO_SYS=1`, raw TCP/UDP and
-raw IP netif, with sockets/netconn disabled. Keep SNMP, MQTT, SMTP, mDNS,
-DHCP, ARP/Ethernet, PPP and 6LoWPAN absent from the source list and settings.
-DNS remains disabled until its designated milestone. Static IPv6 input/output
-is enabled for numeric TCP/UDP, while autoconfiguration, discovery, forwarding
-and fragmentation remain disabled. This does not by itself mitigate the TCP
-finding below. Static third-party closure still
-allows documented libc and C++ runtime linkage; ELF import checks are required.
+Use the project's `lwipopts.h` with `NO_SYS=1`, raw TCP/UDP and static IP
+addresses. Disable sockets, netconn, autoconfiguration, discovery, forwarding
+and fragmentation. Exclude SNMP, MQTT, SMTP, mDNS, DHCP, ARP, Ethernet,
+PPP and 6LoWPAN. The library sends DNS queries over inner UDP with lwIP's
+resolver disabled. Inspect ELF imports after linking.
 
 ## Vulnerability review and release blocks
 
-This is a defensive dependency suitability review, not a cryptographic audit.
-Primary CNA records were retrieved from the CVE API on 2026-12-26; CISA's
-published CSAF and upstream policy/release metadata were also checked. Public
-searches are not proof that no other issue exists. Module exclusions below
-are intended configuration requirements, pending actual object/import tests.
+The original review identified these conditions for release. A working
+tunnel alone cannot establish that the stack is safe to deploy.
 
 | Finding | Disposition and required gate |
 | --- | --- |
 | noisetun is pre-release and unaudited; only `main` receives fixes | Pin is suitable only for feasibility. Independent engine and integration security review, current main delta review, lifecycle/interop/egress evidence and resolved release-blocking findings are required before production. An old immutable pin does not receive fixes automatically. |
-| CVE-2026-147166, lwIP TCP out-of-order receive-window handling; CNA includes 2.2.1 | Relevant to future TCP streams. Block network qualification and release until a reviewed upstream update/backport (CNA cites `3b94c1abb752ae416be47452b9c8c4a62a7eba22`) or a verified safe configuration is selected with regressions for out-of-order traffic. Do not suppress asserts or claim encryption makes the inner stack safe. |
-| CVE-2026-133944, lwIP DNS response name comparison; CNA includes 2.2.1 | DNS is presently disabled. Block enabling the upstream resolver until a reviewed fix/update and malformed-response regressions pass. A configured resolver is still untrusted input. |
+| CVE-2026-147166, lwIP TCP out-of-order receive-window handling; CNA includes 2.2.1 | This build disables out-of-order queuing. Block network qualification and release until a reviewed upstream update/backport (CNA cites `3b94c1abb752ae416be47452b9c8c4a62a7eba22`) or a verified safe configuration is selected with regressions for out-of-order traffic. Do not suppress asserts or claim encryption makes the inner stack safe. |
+| CVE-2026-133944, lwIP DNS response name comparison; CNA includes 2.2.1 | The upstream DNS module is disabled. Block enabling the upstream resolver until a reviewed fix/update and malformed-response regressions pass. A configured resolver is still untrusted input. |
 | CVE-2026-8836, lwIP SNMPv3; CNA includes 2.2.1 | SNMP excluded. Prove settings and source/object exclusion; any future inclusion reopens the advisory and requires the upstream fix. |
 | CVE-2026-87121, lwIP MQTT; CISA includes releases through 2.2.1 | MQTT excluded. Same source/object exclusion gate; no MQTT use is authorized by this lock. |
 | CVE-2026-91018, lwIP double free | CISA cites fix `f873b6295933e4149a2132adf3e9a2d2a676a5ec`; upstream commit identifies `src/netif/lowpan6.c`. 6LoWPAN excluded; verify exclusion. |
 | CVE-2025-69277, older libsodium | Select current 1.0.23 rather than host 1.0.18. The maintained point release includes prior stable fixes. Upstream tests and exact engine API link/run remain mandatory; no custom crypto remediation. |
 
-The requested lwIP pin is deliberately retained for initial feasibility, with
-known risks recorded. Before building a network-capable production candidate,
-the maintainer must resolve the TCP gate and refresh the full advisory inventory,
-including additional disabled lwIP apps and DHCP. New findings with unresolved
-reachability block release. No claim of production safety or complete advisory
-coverage is made here.
+Before release, refresh the inventory, including disabled modules. Resolve
+the TCP issue and any finding whose reachability remains uncertain.
 
-Sources (reviewed 2026-12-26):
+### Sources checked on 2026-12-26
 
 - [noisetun README and audit warning](https://github.com/runetale/noisetun/blob/ce8beedaca9533f500501e3037c7e74c171f74bb/README.md), [supported-version policy](https://github.com/runetale/noisetun/blob/ce8beedaca9533f500501e3037c7e74c171f74bb/SECURITY.md).
 - [libsodium 1.0.23 release](https://github.com/jedisct1/libsodium/releases/tag/1.0.23-RELEASE), [immutable vs stable tarballs](https://download.libsodium.org/libsodium/releases/README.html), [installation and version policy](https://doc.libsodium.org/doc/installation).
@@ -151,16 +120,14 @@ These corrections do not resolve any engine security, TCP, DNS, interop or
 egress release block above. Pin updates must requalify the private structures,
 four patch sites, cancellation/join order and failure cleanup before use.
 
-The libwireguard-client maintainers own updates; the milestone writer proposes
-each change and an independent reviewer accepts it. Refresh upstream supported
-branches, releases, security reports and primary advisories before changing a
-pin and again at release. Review source/license/notice deltas, obtain immutable
-bytes, regenerate hashes deliberately, and rerun the corruption gate. Rebuild
-the exact static dependency closure and run C/C++ API probes, Debug/Release
-suites, worker/lifecycle checks, independent-peer interoperability and egress
-tests affected by the update. Never roll a hash forward merely to make a failing
-download pass. A required crypto rewrite, unsupported runtime or privileged
-network path requires an engine decision before dependent work proceeds.
+Before changing a pin, review upstream support, releases, advisories,
+licenses and notices. Verify the new bytes independently before updating
+hashes. Never change a hash just to make a failed download pass.
+
+Have another maintainer review the change. Rerun the corruption tests, rebuild
+the archive and repeat the probes, Debug and Release suites, lifecycle,
+peer and egress tests. Reconsider the engine if it needs privileged networking,
+an unsupported runtime or changes to its cryptography.
 
 ## Native device API feasibility
 
@@ -217,7 +184,7 @@ not a process syscall observer and cannot establish the later egress guarantee.
 These are source observations at the locked pin, corroborated where stated by
 the native archive's unresolved system symbols and successful final links:
 
-| Dependency | Current source and native evidence | Port strategy / required later gate |
+| Dependency | Current source and native evidence | Port strategy / required checks |
 | --- | --- | --- |
 | Threads and locks | `src/platform/wg_platform.h`, device, queues, workers, rate limiter and timers use pthread mutexes, rwlocks, condvars, once, create/join; final link resolves them in glibc | Keep vendor C and `Threads::Threads` private. Native callbacks must wake before joins; exercise failure and lifecycle cases before production. |
 | Linux worker wakes | `src/workers/wg_send.c:112`, `wg_receive.c:111` and `wg_seq_wake.h:41` issue `SYS_futex` wait/wake; `src/device/wg_spsc.c:134` creates eventfd with close-on-exec | Isolate vendor platform work; an ordinary UDP wrapper cannot abstract these away. Linux kernel eventfd/futex support is part of this target. Worker-mode probe exercises startup/stop, not throughput. |
@@ -226,7 +193,7 @@ the native archive's unresolved system symbols and successful final links:
 | Entropy and crypto runtime | Engine imports sodium initialization, randombytes and documented crypto APIs; resolved from the exact archive | Upstream sodium configure selects GNU23 on these compilers; retain its generated flags and CPU dispatch. Both upstream functional suites pass. No crypto rewrite or algorithm change is needed. |
 | Endpoint and endian types | Vendor `wg_types.h` imports POSIX socket address headers; `wg_messages.h:182-210` converts little-endian wire values using compiler byte-order macros and bswap on big-endian targets | Hide endpoint structs behind the C adapter. Only native little-endian LP64 ABI is tested. No big-endian or ARM64 claim. |
 | Topology and environment | `wg_device.c` queries CPUs, reads Linux topology, names/affinitizes threads and reads `WG_INLINE_CRYPTO`; corresponding libc/GNU pthread imports are present | Keep these in vendor integration; later measured limits must account for workers and environment influence. No affinity success or fixed thread count is claimed. |
-| Standard transport and fd cancellation | `wg_bind_std.c`, OS TUN and `wg_rwcancel.c` have independent socket/fd behavior; rwcancel uses nonblocking descriptors, pipe/poll on Linux | Excluded from this link. Supply immutable-peer bind and owned packet adapters with cancellation. Source/link exclusion does not validate the future real UDP adapter. |
+| Standard transport and fd cancellation | `wg_bind_std.c`, OS TUN and `wg_rwcancel.c` have independent socket/fd behavior; rwcancel uses nonblocking descriptors, pipe/poll on Linux | Excluded from this link. Supply immutable-peer bind and owned packet adapters with cancellation. Source/link exclusion does not validate the UDP adapter. |
 
 The pinned `up_locked` calls bind `open` but does not propagate a negative
 return (`wg_device.c:375-382`). Production startup must check/preopen its outer
@@ -236,12 +203,9 @@ startup succeeded. This probe uses a successful memory bind and does not test
 that failure path. `wg_device_close` frees its handle: the owning adapter must
 clear it and never call through the old pointer again.
 
-Other operating systems and ABIs are unverified. A future Windows backend
-requires Winsock/native synchronization and vendor worker requalification;
-Apple needs its POSIX/lifecycle and packaging checks; Android needs NDK/JNI
-integration and native ARM64 evidence. None is added or supported by these
-probes. Reuse interface tests only after reviewing all vendor worker, timer,
-entropy, alignment and cancellation assumptions for that target.
+For other systems, see [platform requirements](porting.md#future-target-qualification).
+Recheck worker, timer, entropy, alignment and cancellation assumptions on
+each target.
 
 ### Reproducing the probes
 

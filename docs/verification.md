@@ -1,20 +1,16 @@
-# Independent egress qualification
+# Check for traffic outside the tunnel
 
-Linux x86_64 is the only supported client target. The optional `tests/egress`
-lab runs Linux under QEMU's ordinary unprivileged TCG process. It passes
-`-nic none`, no host shares, no disks, no KVM and no credentials. All network
-interfaces, packet sockets, tracing privileges, resolver services and synthetic
-traffic exist solely inside its disposable initramfs. It changes no host
-routes, adapters, resolver configuration, capabilities or installed packages.
+The Linux lab runs in a disposable QEMU guest with `-nic none`. It uses
+unprivileged TCG, no KVM, disks, host shares or real credentials. Only the
+guest observers need tracing and packet capture privileges. Host routes,
+DNS, adapters and packages stay unchanged.
 
-Separate gates cover observer validity and protected successful use. Failure
-transitions retain their separate qualification gate. The independent noisetun
-review, lwIP TCP/DNS advisory gates and other release blocks in
-`dependencies.md` remain in force. Functional tests and linking restrictions
-alone do not establish application-wide egress coverage. Future platforms need
-their own native qualification as described in `porting.md`.
+Run three checks in order. First prove the observers can spot leaks. Then
+test ordinary app traffic. Finally, interrupt the connection and watch how
+the app recovers. Results cover the tested executables and configuration.
+Repeat with your own app before making a claim about all of its traffic.
 
-## Explicit preparation
+## Prepare the guest
 
 Preparation requires separately authorized downloads. `prepare_lab.py` downloads
 Debian trixie amd64 inputs from HTTPS `deb.debian.org` into an owned scratch
@@ -37,42 +33,32 @@ ctest --test-dir /absolute/scratch/egress-debug --output-on-failure \
   --no-tests=error -L egress
 ```
 
-Repeat with a separate Release directory. The opt-in input option also registers
-the guest lane in the top-level build. Configure/build/CTest never download
-inputs. Without that explicit option only the bounded decoder unit lane runs;
-its success supplies no runtime observation claim. Native ccache is used for
-the C++20 control when available. Run with finite host and guest watchdogs.
+Repeat in a separate Release directory. Set `WGC_EGRESS_LAB_INPUT_DIR` to
+register guest tests. Without it only the decoder runs. Builds and tests
+never fetch inputs.
 
-The runner reauthenticates the cached signature, index and each archive before
-extracting into a fresh image tree. Each image has a file hash manifest and a
-record of the actual QEMU command, control digest, input manifest digest and
-elapsed time. Guest services use only synthetic identities and marker names.
-No real profile or private user configuration is needed or read.
+Before each run, the runner verifies the signature, index and archive
+hashes again. It builds a fresh image and records file hashes, the QEMU
+command, control and input digests, and elapsed time.
 
-## Coverage and validity
+## 1. Prove the observers can detect leaks
 
-Guest observers run separately from the intentionally direct C++ control.
-`strace -f` observes the executable from exec through exit, including child
-processes and failed connects. The control attests UID 1000 and zero effective
-capabilities. A separate privileged guest tcpdump captures `any`, including
-loopback and the only other client-side adapter, a veth into a controlled sink
-namespace. Unexpected interfaces invalidate the run. There is no guest NIC
-connected to the host or an external network.
+Run the direct controls as UID 1000 with zero effective capabilities.
+In the guest, `strace -f` follows each process from exec to exit, including
+children and failed connections. A separate privileged tcpdump captures
+`any`. Expect loopback and one veth to the sink namespace. Reject any other
+client interface.
 
-Twenty transport controls combine IPv4/IPv6, loopback/veth and UDP, TCP,
-failed TCP connect, off-port UDP and child-process UDP. Each must produce a
-process-attributed attempt and the expected independently observed marker or
-failed-connect SYN. Listening sink receipts corroborate the successful marker
-deliveries. Off-port sends and refused connects remain violations even though
-no service receives application bytes.
+All 22 controls must show the expected violation.
 
-Two further controls call real libc `getaddrinfo`, with IPv4 and IPv6 upstream
-DNS respectively. Each Unix-domain nscd
-request must appear in the client trace. A separately traced nscd delegates
-the lookup to the guest's synthetic DNS sink, which returns NXDOMAIN. Resolver
-PID correlation, upstream DNS packets and exact question receipts are required;
-a failed name lookup cannot count as absence of DNS traffic. Neither resolver
-is allowed an external path.
+- **20 socket cases.** Try UDP, TCP, refused TCP, off-port UDP and child
+  UDP on both interfaces and both IP families. Match each attempted call
+  to a captured marker or failed-connect SYN. Check sink receipts where
+  delivery succeeds. Refusal or a wrong port still counts as a leak.
+- **2 resolver cases.** Call libc `getaddrinfo` with IPv4 and IPv6 upstream
+  DNS. Trace the Unix socket request to nscd, then follow that process to
+  the synthetic DNS sink. Match its PID, packets and question receipts.
+  NXDOMAIN still generated traffic.
 
 The gate requires capture readiness before every launch, trace completion,
 capture stop after every exit, all interface indices and zero kernel capture
@@ -102,18 +88,14 @@ extra traffic records, remove individual correlations, and exercise observers
 that really exit before readiness or stop. Summary flags cannot substitute for
 the underlying sanitized events.
 
-Raw syscall traces and packet captures stay in guest RAM, are reduced to case
-counts, timestamps, interface/PID correlations and sink receipts, and are
-deleted before the sanitized report. Failure cleanup stops owned guest process
-groups and the VM is bounded by the host watchdog. The host retains only
-sanitized reports, the guest console, provenance and reproducible image inputs.
-Keep the original failed evidence alongside any later successful run.
+Keep raw traces and packet captures in guest RAM. Delete them after extracting
+counts, times, process and interface IDs, and receipts. On failure, stop the
+guest process groups. Keep failed reports alongside later successes.
 
-## Protected successful use and coexistence
+## 2. Check the protected app
 
-Prepare the independent peer from current `tests/interop` sources as described
-in `peer.md`. Build the real examples from an SDK containing only the public
-header and current static archive:
+Build the [independent peer](peer.md) first. Use only the public header and
+current static archive to build the examples.
 
 ```sh
 python3 tests/egress/package.py --archive /absolute/current/libwireguard-client.a \
@@ -173,7 +155,7 @@ that exact socket generation closed, before the ICMP response. Each triggering
 packet can explain one response; missing quotations or timing/hash mismatches
 fail. This does not permit any additional application socket or send attempt.
 
-The protected lane uses a 16 MiB guest capture ring and complete 65535-byte
+The protected test uses a 16 MiB guest capture ring and complete 65535-byte
 snapshots; a truncated or dropped event still invalidates the run. Guest and
 host route, DNS, adapter and privilege fingerprints must remain unchanged.
 Observer identity, liveness before/after each client, cleanup exits and tracer
@@ -181,37 +163,30 @@ diagnostics retain the coverage gate's requirements. Event-level negative
 controls remove receipts/correlations and inject failed off-peer sends,
 unexpected traffic and missing packets; guest and host validate the evidence.
 
-Coexistence is a separate test-only program, excluded from the protected
-examples and their coverage claim. In the same process it performs a protected
-IPv6 TCP request while an unrelated IPv4 UDP socket remains usable before and
-after tunnel close. The observer must identify both socket lifetimes and both
-direct marker receipts. Only this explicitly separate case permits those clear
-markers. This demonstrates that linking the library does not confine arbitrary
-application networking.
+### Check that unrelated sockets still work
 
-The opt-in failure-transition lane uses the same public-SDK `portable-client`
-with `--transition SCENARIO --family 4|6 --request-id HEX32`. Normal invocation
-retains its strict three-token-plus-EOF provisioning format. Transition mode
-reads the same three bounded tokens, then retains stdin for its explicit phase
-protocol: exactly `continue\n` at each requested fault barrier, then exactly
-`finish\n` and EOF at the final barrier. Unknown, overlong, missing or trailing
-commands fail. It has no direct-network mode. The controller applies a real
-elapsed watchdog to each client and a separate 240-second watchdog to the VM;
-a stalled provisioning/control stream invalidates the run.
+A separate test program uses protected IPv6 TCP alongside an ordinary IPv4
+UDP socket. It sends a direct marker before and after tunnel close. The
+observers must identify both socket lifetimes and both markers. Only this
+control permits those direct sends.
 
-Set `WGC_EGRESS_RUN_TRANSITIONS=ON` with both authenticated guest inputs and the
-public SDK bundle to register `egress-failure-transitions`. The lane requires
-invalid configuration, absent routes, wrong keys, failed DNS and denied records
-for both inner families; mid-transfer peer outage and restart; guest interface
-loss/restoration with an IPv6-only outer failure; real guest ACPI memory suspend
-and wakeup; flow-slot saturation; overlapping cancellation and close with an
-outstanding read; explicit tunnel restart; and a real production-timer rekey.
-The interface cases use only the guest veth's numeric `192.0.2.2` or `fd42::2`
-peer, selected by `--outer-lab --outer-family 4|6`. Every generation remains
-pinned to its configured tuple. No host network, clock or suspend state changes.
+## 3. Test failure and recovery
 
-Status and control operations currently serialize internally, and public status
-reports OPEN or CLOSED. The close/cancel case records actual invocation intervals
+Set `WGC_EGRESS_RUN_TRANSITIONS=ON` with the verified guest inputs and SDK
+bundle to register `egress-failure-transitions`. The table below lists the
+required outcomes. All interface faults and power changes stay in the guest.
+
+Run `portable-client --transition SCENARIO --family 4|6 --request-id HEX32`
+with the same three provisioning tokens as the normal client. Leave stdin
+open. Send exactly `continue\n` at each requested pause, then `finish\n`
+and EOF at the last one. Missing, extra or malformed commands fail. The
+controller limits each client and gives the VM 240 seconds.
+
+For interface tests use `--outer-lab --outer-family 4|6` with the guest veth
+peer at `192.0.2.2` or `fd42::2`. Keep each tunnel pinned to its own tuple.
+
+The library serializes status and control calls. Public status reports OPEN
+or CLOSED. The close/cancel case records actual invocation intervals
 and requires overlap while the read is outstanding, bounded completion, and
 final CLOSED status. It makes no claim that status exposes CLOSING. Terminal
 transport errors remain visible in close results; a fault-case cleanup error is

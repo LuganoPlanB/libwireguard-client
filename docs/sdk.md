@@ -1,19 +1,14 @@
-# Relocatable Linux SDK
+# Link the Linux SDK
 
-The supported client target is Linux x86_64 ELF with glibc. The implementation
-uses C++20; the public header uses C17 and has no C++ or vendor header dependency.
-Version 0.1.0 labels experimental artifacts, not production qualification.
-Install Debug and Release in separate prefixes; do not overlay configurations.
-Relative `CMAKE_INSTALL_LIBDIR`, `CMAKE_INSTALL_INCLUDEDIR` and
-`CMAKE_INSTALL_DATADIR` may be selected at configure time. Absolute paths and
-parent-directory escapes are rejected. `DESTDIR` staging is supported.
+Use a separate install prefix for each ABI and build configuration. You can
+move the whole directory, even to a path with spaces. Set `SDK` to that path.
+For build instructions, see the [README](../README.md).
 
-Move or copy the complete install prefix, including paths containing spaces.
-The archive contains all selected noisetun, lwIP and static libsodium objects.
-No shared vendor library, test backend, fixture, TUN driver or service is needed.
-System dependencies remain libc, libstdc++, the compiler runtime and threading;
-libm, librt or the glibc ELF loader may also appear. Use the C++ driver for final
-linkage and `-pthread`. A fully static musl executable is unverified.
+The archive bundles noisetun, lwIP and libsodium. Link with the C++ driver
+and `-pthread`. System dependencies include libc, libstdc++, the compiler
+runtime and threading. You may also see libm, librt and the glibc ELF loader.
+
+## CMake
 
 For CMake, enable both C and CXX in the consuming project:
 
@@ -52,24 +47,23 @@ do not load real user configuration. TLS remains an opt-in application
 dependency. The example's old `WGC_SDK_ROOT` mode accepts a header/archive-only
 layout for compatibility; the installed package mode is preferred.
 
-The SDK's `deps.lock` identifies exact input archives and notices. Its
-`patches/SecureTeardown.cmake` is the hash-checked lifetime patch recipe;
-`patches/lwipopts.h` records the stack configuration. The CycloneDX 1.5 SBOM
-lists the three bundled dependencies and source-archive SHA-256 values;
-these hashes identify inputs, not the finished archive. `SHA256SUMS` records
-all installed files except itself, including the finished archive, header,
-metadata and notices. Verify it from the relocated SDK root with
-`sha256sum -c share/wireguard-client/SHA256SUMS`. These are integrity records,
-not signed publisher attestations. `build-info.txt` records the actual compiler
-and configuration; retain it with independent candidate evidence.
+## Verify the installation
 
-Instrumented archives are diagnostic artifacts outside this SDK support matrix.
-Their consumers must use the matching compiler and sanitizer options explicitly
-at compilation and final linkage, for example `-fsanitize=address,undefined` or
-the separate `-fsanitize=thread` configuration. Preserve those builds separately
-from ordinary SDK prefixes. Installed exports deliberately propagate neither
-sanitizer flags nor diagnostic runtime choices; the ordinary relocated SDK gate
-does not qualify an instrumented package.
+From the SDK root, run `sha256sum -c share/wireguard-client/SHA256SUMS`.
+The manifest covers every installed file except itself. These checksums
+detect changes. They provide no publisher signature.
+
+Under `share/wireguard-client`, check `build-info.txt` for the compiler and
+configuration. The CycloneDX 1.5 SBOM identifies the three source archives
+in `deps.lock`. The `patches` directory contains the teardown recipe and
+lwIP configuration. For packaging, use relative install directories without
+`..` components. You can stage the install with `DESTDIR`.
+
+## Supported builds
+
+Keep sanitizer builds separate. Compile and link consumers with the same
+compiler and sanitizer flags as the archive. The exported target leaves
+those flags to the caller.
 
 | Target / compiler / libc | Qualification scope |
 | --- | --- |
@@ -78,8 +72,9 @@ does not qualify an instrumented package.
 | Linux x86_64, musl / fully static system runtime | Unverified |
 | Windows, Apple, Android, ARM64 or another ABI | Unsupported; native port and peer/egress qualification required |
 
-Run the `distribution` CTest label with `WGC_INTEROP_LAB_BINARY` set to the
-current independently built local peer. For example, from the source directory:
+## Test a relocated SDK
+
+Build the [local peer](peer.md) first. Run these commands from the source tree.
 
 ```sh
 cmake -S . -B /absolute/scratch/qualification -G Ninja \
@@ -91,32 +86,21 @@ ctest --test-dir /absolute/scratch/qualification --output-on-failure \
   --no-tests=error -L distribution
 ```
 
-This explicit lane is mandatory for SDK qualification. Ordinary offline CTest
-runs without the lab do not register peer lanes. Keep `--no-tests=error` above:
-no registered distribution test is a qualification failure, never a skip/pass.
-An enabled lane fails if bubblewrap, pkg-config or the peer is unavailable.
-The lane installs and relocates the SDK,
-builds C17/C++20 consumers with exported targets, explicit archive paths and
-pkg-config, and checks their tunneled peer receipts. Bubblewrap exposes only
-system tools and that consumer scratch directory, hiding the repository and
-producer build without moving them. Offline build namespaces have no network.
-Source/build absence is checked inside the namespace before compilation.
-The lane inspects exported paths, archive members/symbols, linker maps and
-ELF dependencies. Missing isolation or peer prerequisites fail this gate.
+The `distribution` test requires the peer, bubblewrap and pkg-config. Without
+the peer CMake omits the test, so keep `--no-tests=error`. The test hides
+the producer directories and builds C17 and C++20 consumers offline. It
+checks CMake, explicit links, pkg-config, peer receipts, archive symbols,
+linker maps and ELF dependencies.
 
-All production GCC/Clang objects, including upstream sodium's ordinary build,
-use compiler file-prefix maps for the producer source and build roots. These
-map diagnostics and DWARF to `/wireguard-client/source` and
-`/wireguard-client/build` without changing vendor sources, language selection,
-optimization or cryptographic options. The archive and linked consumers are
-checked for the original producer paths; the independent consumer's own scratch
-paths are distinguished explicitly. Debug builds retain their DWARF and line
-tables. To debug a matching source/build checkout, use GDB mappings such as:
+## Debug a relocated build
+
+GCC and Clang map source and build paths to virtual roots, including in
+the sodium build. Debug archives retain DWARF line tables. In GDB, point
+those roots at the matching checkout and build directory.
 
 ```text
 set substitute-path /wireguard-client/source /actual/source
 set substitute-path /wireguard-client/build /actual/build
 ```
 
-Release qualification must run stress and the other release gates against these
-exact remapped candidate archives; earlier binary hashes are historical proof.
+Run the [release checks](release.md) on the exact archives you plan to ship.

@@ -1,31 +1,23 @@
-# Local artifact and release checklist
+# Before shipping an SDK
 
-Local SDK packaging is available. Production readiness remains withheld.
-See the [candidate qualification ledger](release-audit.md) and the
-[published advisory/configuration review](advisories.md) for current scope.
-Preserve the following candidate-bound evidence before considering delivery:
+**Production release is blocked.** Check [the latest results](release-audit.md)
+and [dependency risks](dependencies.md) before choosing a build.
 
-- Record source HEAD, the complete dirty diff digest, dependency lock, compiler,
-  libc, configuration and installed `SHA256SUMS`; inspect intended changed paths.
-- Run Debug and Release native suites and the standalone portability suite,
-  including testing-OFF compilation, cancellation, deadline and denial cases.
-  Confirm the archive contains no test backend or autonomous transport.
-- Run relocated `distribution` consumers, independent interoperability, egress,
-  resilience and stress gates against the exact artifact. Preserve commands,
-  counts, elapsed times, failure diagnostics and independent peer receipts.
-- Refresh advisories and upstream support/deltas; obtain independent security
-  review covering engine suitability, lifetime patches, key lifetime, adapters,
-  policy, resolver and application integration. Resolve every release-blocking
-  finding in `dependencies.md` with reviewed remediation and regressions.
-- Check artifacts for embedded credentials; retain only synthetic test data and
-  sanitized receipts. Review provisioning and close/reopen key rotation in the
-  application. Linking alone cannot confine an application's other sockets.
-- Complete independent terminal review of the whole branch and match all
-  reports to the final artifact hashes. Keep per-target pass/fail/unverified
-  status; missing required evidence withholds readiness.
+1. Record the commit, any local diff and its hash, dependency lock, compiler,
+   libc and configuration. Keep each target and build type in its own prefix.
+2. Run Debug, Release, portability and testing-disabled builds. Check
+   cancellation, deadlines and denied routes with both backends. Inspect
+   the production archive for test symbols and unexpected network calls.
+3. [Move the SDK and test consumers](sdk.md#test-a-relocated-sdk). Verify
+   `SHA256SUMS`, licenses and the SBOM. Scan artifacts for credentials.
+4. Test the exact binaries against an [independent peer](peer.md). Repeat
+   [egress](verification.md) and [stress tests](limits.md). Keep commands,
+   counts, elapsed times, sanitized receipts and failures with artifact hashes.
+5. Refresh [advisories](advisories.md). Review engine patches, key lifetime,
+   platform code, routing, DNS and app integration. Check provisioning and
+   rotation by closing and reopening. Resolve release blockers and obtain
+   independent security and whole-branch reviews.
+6. Mark each target pass, fail or unverified. Missing evidence blocks release.
+   Keep credentials and payloads out of reports.
 
-Current open dependency findings and review limits are authoritative in
-`dependencies.md`. Packaging, local peer echo and synthetic egress evidence do
-not resolve them. No production release, external server access or publication
-is authorized by this checklist. Future ports follow `porting.md`; update and
-vulnerability response follow the dependency update procedure.
+See [porting](porting.md) before adding another target.
