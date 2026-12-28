@@ -1,10 +1,9 @@
-# Controlled Linux resource comparisons
+# Compare CPU, memory and throughput on Linux
 
-These opt-in consumers measure the full client with the pinned independent Go
-peer on unprivileged numeric loopback. They do not change the production default
-profile or dependency sources. Use the same GCC Release toolchain, libc,
-dependency archives and workload for every row. Do not compare sanitizer timing
-against optimized timing. Run rows sequentially; retain every result.
+Build the [independent peer](../docs/peer.md) and prepare the archives in
+`deps.lock`. Choose an empty or new directory outside the source tree.
+Use the same GCC Release toolchain, libc and workload throughout. Run the
+tests as an ordinary user on loopback.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 benchmarks/driver.py --inputs /absolute/locked/archives \
@@ -12,26 +11,20 @@ PYTHONDONTWRITEBYTECODE=1 python3 benchmarks/driver.py --inputs /absolute/locked
   --jobs 4 --work-directory /absolute/fresh-scratch/comparison
 ```
 
-The explicit archive directory must satisfy `deps.lock`; the independent peer
-must be the already-built pinned Go lab described in the integration tests.
-No input download, peer build or installation is attempted. The output must be
-absent or empty and outside the source tree. The driver configures and builds
-three isolated Release profiles before measuring, using identical flags and
-the supplied compilers. It enables ccache when available, captures full verbose
-commands, copies immutable measured executables/build metadata, and inspects
-the actual six ELF binaries with `readelf`. It then executes the complete
-22-row schedule sequentially: three rotated/reversed balanced repetitions of
-the six full profile/mode combinations, with each empty baseline before and
-after. Each row has a fresh report directory and run/process lifetime identity.
-There are no retries; a failed row remains failed.
+The driver builds three Release profiles without downloading or installing
+anything. It uses ccache when available, saves the build commands and
+executables, and inspects all six binaries with `readelf`.
 
-Outputs are `matrix.json`, `elf.json`, `comparison.json`, `negative-checks.json`
-and `result.json`, with source snapshots, per-run reports and full logs. The
-driver runs the checker and actual-evidence mutation regressions after traffic
-finishes. A nonzero build, measurement, checker or regression exit fails the
-driver. Build/measurement subprocess groups are cleaned on timeout/interruption.
-All three profiles and both modes are bound to their actual binary identities.
-The profile settings are:
+The 22 runs cover six profile and mode combinations in three balanced
+repetitions, with empty baselines before and after. Run them sequentially.
+Keep every result, including failures. Do not retry a slow or failed run.
+
+Check `result.json` first. The driver also writes `matrix.json`, `elf.json`,
+`comparison.json`, `negative-checks.json`, source snapshots and per-run
+logs. A failure at any step fails the run. On interruption or timeout the
+driver stops its build and measurement process groups.
+
+## Choose a profile
 
 | Profile | Additional configuration |
 | --- | --- |
@@ -44,14 +37,15 @@ knob. Only bounded values 256, 512 and 1024 are accepted, and only with
 benchmarks enabled. Its staged-packet capacity, crypto, protocol, timers and
 workers remain unchanged. A comparison build is not a deployment qualification.
 
-`--mode inline` passes the existing `WG_INLINE_CRYPTO=1` experiment knob only to
-the measured child. `--mode workers` passes `0`, forcing the upstream pipeline
-even with four or fewer online CPUs. Leaving the variable unset selects the
-upstream automatic mode, which uses inline processing at four or fewer CPUs.
-The library keeps that unset automatic default. The peer process is outside
-client measurements. A single exploratory run can still use `run.py` with
-explicit `--consumer`, `--lab`, `--profile`, `--mode` and `--work-directory`;
-it is not a complete comparative qualification.
+Use `--mode inline` for `WG_INLINE_CRYPTO=1` or `--mode workers` for
+`WG_INLINE_CRYPTO=0`. These settings apply only to the measured client.
+The default leaves the variable unset. Upstream selects inline processing
+on hosts with four or fewer online CPUs.
+
+For a single exploratory run, use `run.py` with `--consumer`, `--lab`,
+`--profile`, `--mode` and `--work-directory`. Keep sanitizer timings separate.
+
+## What the driver measures
 
 Both executables use `-O3 -DNDEBUG`, function/data sections, section garbage
 collection and link-time stripping. The empty C++ consumer sleeps for two
@@ -88,16 +82,14 @@ host configuration change invalidates that run. Use at least three complete
 repetitions per full profile/mode, record ranges as well as medians, and do not
 retry failed measurements into a passing summary.
 
-`resilience-resource-limits` checks the current configuration snapshot and
-compiled vendor sizes, arithmetic overflow guards, actual packet/command/UDP
-quota boundaries, engine pool admission/reuse/free, and 32 held resolver
-admissions with exact rejection of the 33rd call and subsequent slot reuse.
-The resolver hold is deterministic test instrumentation; ordinary DNS and
-TCP/UDP pressure suites provide independent transport coverage. See
-[the resource worksheet](../docs/limits.md) for formulas and measured results.
+See the [capacity worksheet and measured results](../docs/limits.md)
+for queue limits, engine pools and resolver admission tests. The
+`resilience-resource-limits` test checks the compiled sizes and overflow
+guards, rejects resolver call 33 while 32 are active, then checks slot reuse.
 
-After saving a fixed comparison matrix and ELF inspection records, enforce the
-documented prospective regression bounds with:
+## Check a saved run
+
+Run the checker against the original matrix and ELF report.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 benchmarks/check.py --matrix /absolute/scratch/matrix.json \

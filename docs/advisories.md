@@ -1,22 +1,14 @@
-# Published advisory and configuration review
+# Dependency advisories for the Linux build
 
-Reviewed 2026-12-28 for the locked Linux x86_64 build. This is a defensive
-dependency and integration suitability review using published records and
-ordinary functional checks. It is not vulnerability discovery, cryptanalysis,
-a cryptographic audit or third-party certification. The dependency pins and
-upstream cryptographic sources remain unchanged.
+**Reviewed 2026-12-28.** These findings apply to the pinned Linux x86_64
+build. Disabling a module can remove a prerequisite for an issue while the
+upstream version remains affected. Revisit the relevant advisories before
+changing any feature flag. This review of published records cannot replace
+an external security audit.
 
-The source versions in `deps.lock` and their compiled configuration are
-different questions. An affected upstream release is not repaired by omitting
-one component. An omitted or disabled path can exclude the published
-prerequisite in this build; enabling it reopens the advisory and its tests.
-Neither a keyword search nor passing local tests proves an absence of other
-vulnerabilities. The external engine/security-audit and production-readiness
-gates remain open.
+## noisetun and libsodium
 
-## Maintained inputs
-
-Fresh upstream metadata reports noisetun `main` identical to the locked
+At review time, upstream metadata showed noisetun `main` identical to the locked
 `ce8beedaca9533f500501e3037c7e74c171f74bb` revision. Its current
 [README](https://github.com/runetale/noisetun/blob/main/README.md) continues to
 describe a pre-release implementation without a security audit. Its
@@ -29,29 +21,18 @@ The [official libsodium release page](https://github.com/jedisct1/libsodium/rele
 still identifies 1.0.23 as the current point release. Its published archive
 SHA-256 matches the lock. The maintainer states that this release incorporates
 earlier stable changes. [CVE-2025-69277](https://github.com/CVEProject/cvelistV5/blob/main/cves/2025/69xxx/CVE-2025-69277.json)
-remains part of the review inventory. Its Git-based affected range cannot be
-mapped to this release by a simple ancestor test across divergent branches;
-no independent cryptographic backport audit is claimed. Upstream point-release
-statements and the unchanged upstream functional suite are retained as bounded
-evidence. The four 2026 keyword matches concern other products, including
-bindings, applications or alternative implementations; those products are not
-in the bundled archive.
+needs special care. The release branches diverge, so a simple Git ancestry
+check cannot confirm the backport. The review relied on the maintainer's
+release notes and upstream tests. It did not independently audit that change.
 
-An all-years libsodium keyword query returned ten records. Additional older
-matches concern WAL-G, a Nim HTTP-authentication package, Game Networking
-Sockets, Perl bindings or Parsec Cloud; these applications/bindings are not in
-this SDK. Their use of a library name is not evidence that the native library
-itself, at the selected point release, shares the reported issue. Conversely,
-this keyword inventory cannot replace a full dependency security assessment.
+The libsodium search found ten records across all years. The four 2026
+matches and older reports about WAL-G, Nim, Game Networking Sockets, Perl
+and Parsec Cloud concern products outside this SDK.
 
-## lwIP 2.2.1: upstream affectedness and this build
+## lwIP 2.2.1
 
-The refresh used official CVEProject CNA records. A 2026 `lwIP` keyword query
-returned sixteen records, including downstream forks and other WireGuard
-implementations. This is a focused published inventory, not an exhaustive
-security assessment. Direct web reads of several official endpoints failed;
-the official records were read through the GitHub connector, with immutable
-record identities retained in the local qualification evidence.
+The 2026 search returned sixteen records, including downstream forks.
+The table uses CVEProject records from GitHub.
 
 | Published record | Exact configuration disposition |
 | --- | --- |
@@ -64,13 +45,9 @@ record identities retained in the local qualification evidence.
 | CVE-2026-74222, CVE-2026-125413, CVE-2026-45160 and CVE-2026-113783 | Published affected products are U-Boot, Apache Mynewt or ESP-IDF integrations. Those fork/application layers are not bundled; host sockets, DHCP server and SNTP paths are not enabled. Their records remain in the evidence inventory rather than being presented as fixes to this pin. |
 | CVE-2026-133201 and CVE-2026-133413 | These records concern the separate `smartalock/wireguard-lwip` implementation. It is not selected by this library, which uses noisetun with the locked sodium backend. No analysis of those implementations is performed here. |
 
-The production compile database, explicit source/object inventory, port
-configuration and archive imports are the build evidence for these exclusions.
-The SDK retains the port configuration in its patch material. The raw stack
-still processes untrusted authenticated peer traffic; exclusion of these
-published paths is not a claim that the remaining stack is audited or safe
-against every possible input. Keep all dependency update and independent
-security-review requirements in [dependencies.md](dependencies.md).
+Check these exclusions in the compile database, object list, archive imports
+and installed `patches/lwipopts.h`. Even authenticated peers can send
+untrusted input. Follow the [update procedure](dependencies.md#updating).
 
 A broader all-years keyword query returned twenty-one records in total. The
 five older matches were also checked. CVE-2014-4883 concerns the disabled
@@ -90,14 +67,9 @@ of those published fixes, not a broader ICMPv6 security assessment.
 
 ## Optional TLS application dependency
 
-OpenSSL is absent from the core archive. The optional TLS example and local
-qualification host currently use OpenSSL 3.5.10. The
-[official 3.5 vulnerability list](https://openssl-library.org/news/vulnerabilities-3.5/index.html)
-contains later 3.5.11 fixes, including December 22 entries with prerequisites
-outside this example's ordinary TLS and strict verification configuration.
-The example has no DTLS or permissive certificate-error callback: the published
-prerequisites of CVE-2026-95690 and CVE-2026-120664 are absent. This is a
-bounded configuration observation, not a complete OpenSSL advisory assessment
-or a supported production TLS distribution. The embedding application must
-maintain and qualify its TLS library and trust inputs separately; no package
-upgrade or external credential access was performed for this review.
+Only the optional TLS example uses OpenSSL. The test host ran 3.5.10.
+The [3.5 advisory list](https://openssl-library.org/news/vulnerabilities-3.5/index.html)
+includes fixes in 3.5.11. The example uses neither DTLS nor a permissive
+certificate callback, so it lacks the published prerequisites for
+CVE-2026-95690 and CVE-2026-120664. This check covers only those conditions.
+Maintain and test the app's TLS library and trust store separately.

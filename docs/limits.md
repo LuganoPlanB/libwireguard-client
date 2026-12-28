@@ -1,20 +1,16 @@
-# Resource and resilience qualification
+# Resource limits and stress tests
 
-Linux x86_64 is the current client target. The tests below use the full static
-client and the pinned independent WireGuard Go peer with disposable identities.
-They preserve the production protocol, timers, dependency pins and routing
-policy. The security release blocks in [dependencies.md](dependencies.md) still
-apply. This qualification does not establish support for another platform.
+For sizing, start with the [capacity worksheet](#checked-capacity-worksheet).
+For CPU, throughput and memory measurements, see [Release results](#comparative-release-measurements).
+These results cover Linux x86_64 with the pinned independent Go peer and
+the specified workload. They cannot predict capacity for a different app.
 
-## Sustained recovery lane
+## Run the two-hour test
 
-`resilience-sustained-recovery` keeps one ordinary client process alive for at
-least 7200 seconds of actual mixed work. The entire client, independent peer
-and observers run in the offline QEMU guest described in
-[verification.md](verification.md). There is no external NIC, host share or
-host configuration change. Every observed client network operation must still
-use its generation's single pinned UDP socket. The existing per-send,
-per-packet and independent peer-send accounting remains enabled throughout.
+`resilience-sustained-recovery` keeps one client process running for at least
+7,200 seconds in the [offline guest](verification.md). The observers track
+every send, packet and peer receipt throughout. Each tunnel gets one pinned
+UDP socket. The test uses production protocol timers.
 
 The workload sends an integrity-checked UDP request every ten seconds. Each
 minute it also resolves a unique name inside the tunnel, writes a 4096-byte
@@ -32,7 +28,7 @@ The peer records authenticated handshake timestamps independently of client
 status. Each peer lifetime must contain a production-timer rekey; wire capture
 must also contain distinct handshake frames, advertised key indices and
 subsequent protected transport. No clock changes or shortened timers qualify.
-The 7200-second lane requires at least ten authenticated handshake observations
+The two-hour test requires at least ten authenticated handshake observations
 overall, in addition to the per-lifetime requirements.
 
 Only counts, hashes, process/tuple identities and timestamps leave the guest.
@@ -57,35 +53,30 @@ ctest --test-dir /absolute/scratch/debug --output-on-failure \
   --no-tests=error -R '^resilience-sustained-recovery$'
 ```
 
-The opt-in lane has a 7500-second CTest watchdog. The host runner has an
-independent 7500-second VM watchdog and a finite per-client deadline. The
-default build leaves the two-hour lane unconfigured; passing the shorter tests
-does not imply a soak pass. The same runner accepts `--soak-seconds 280` for a
-same-process, two-peer-lifetime smoke, or 140 for an observation/rekey smoke;
-only 7200 qualifies the sustained requirement.
+CTest and the host each enforce a 7,500-second watchdog. For a quick check,
+use the runner's `--soak-seconds 140` for rekeying or `--soak-seconds 280`
+for a peer restart. Only a full 7,200-second run counts. The default build
+omits this test.
 
 ## Quiescent measurements and thresholds
 
-The ordinary glibc consumer samples live ordinary scalar/array C++ allocations
-(including nothrow allocation and sized deletion), `mallinfo2` live arena and
-mmap bytes, `/proc/self/task`, and `/proc/self/fd`. It samples after flow
-retirement has settled, not while callers retain a stream or datagram. The
-descriptor count includes the sampler's directory descriptor and inherited
-standard input/output/error. C++ allocation counts do not count vendor C
-allocations or aligned C++ overloads; combined glibc live bytes cover the
-ordinary process allocator separately. These values are not RSS or reserved
-allocator arenas. Sanitizer allocators can report zero through `mallinfo2`;
-ordinary-build measurements supply the resource-byte evidence.
+The client waits a fixed 500 ms after releasing flows before each live
+sample. See [the first failed run](release-audit.md#failures-and-remaining-risks)
+for why 100 ms was too short. Never retry a failed sample.
 
-After the first minute of warmup, every live-tunnel checkpoint must retain the
-same C++ allocation, thread and handle counts. Live arena plus mmap bytes must
-stay within 256KiB of that first warmed checkpoint. Before opening and after
-every generation closes, the same process must return to zero tracked C++
-allocations and its original thread/handle counts, with live allocator bytes
-within 256KiB of its initial process baseline. Combining arena and mmap bytes
-avoids mistaking glibc's allocation-source changes for growth. The thresholds
-are regression bounds for this fixed workload, not an application memory
-budget or a claim that arbitrary sustained workloads have been tested.
+| When | Required result |
+| --- | --- |
+| After the first minute | Keep tracked allocations, threads and handles at their first warm counts. Live heap plus mapped bytes can grow by at most 256 KiB. |
+| After each close | Return to zero tracked allocations and the original process thread and handle counts. Use the same 256 KiB allowance against the pre-open heap. |
+
+Count ordinary C++ scalar and array allocations, including nothrow and
+sized deletion. Aligned overloads and vendor C allocations fall outside
+that count. Use glibc `mallinfo2` on an ordinary build for live arena and
+mapped bytes. Sanitizer allocators can return zero. Measure threads and
+handles through `/proc/self/task` and `/proc/self/fd`, including standard
+streams and the sampling directory descriptor.
+
+### Check close with work in progress
 
 `resilience-outstanding-cycles` runs ten warmup cycles and 1000 measured cycles
 in one ordinary native process. Every cycle closes with a DNS lookup, a TCP
@@ -104,27 +95,19 @@ serves only numeric loopback. Private inputs are removed and the peer is reaped
 on failure too. This test exercises outstanding TCP connection establishment;
 the existing TCP/UDP suites separately cover established-stream close.
 
-`resilience-queued-DNS-close` deterministically holds a real owner UDP send
-while close reaches flow cancellation, releases the hold and joins both calls.
-Previously close shut its packet-output gate first, causing the queued DNS send
-to report ERR_IF and the lookup to return INTERNAL while close returned OK.
-Publishing flow cancellation before shutting the output gate lets a running
-send finish and preserves the cancellation result. Genuine transport failures
-retain the existing status/close reporting; the loss and gate-failure tests
-remain required.
+The `resilience-queued-DNS-close` test holds a UDP send until close reaches
+flow cancellation. Cancel flows before shutting the output gate. Reversing
+that order caused ERR_IF and an INTERNAL lookup error on a successful
+close. Genuine transport errors must still reach status and close results.
 
 ## Sanitizer scope and retained diagnostics
 
-Use separate Clang ASan+UBSan and GCC TSan Debug build directories, with matching
-compile and final-link sanitizer flags. Enable leak detection and fail-fast
-diagnostics. The required deterministic TSan selection covers the owner queue
-tests, concurrent and gated close, 1000 teardown cycles, UDP loss/pressure and
-both resilience regressions. Runtime helper threads are initialized before
-the existing tests take OS thread baselines. No sanitizer suppression is used.
-The CMake-built first-party, noisetun and lwIP objects are instrumented. The
-separate sodium build fixes its upstream optimization flags and is not
-instrumented; neither the independent Go peer nor system shared libraries are
-covered by these instrumentation claims.
+Use separate Debug builds for Clang ASan/UBSan and GCC TSan. Match compile
+and link flags, enable leak detection where supported and stop on the first
+error. Use no suppressions. The selected TSan cases cover queue contention,
+concurrent close, 1,000 teardown cycles, UDP pressure and recovery regressions.
+Instrumentation covers first-party code, noisetun and lwIP. It excludes
+the separate sodium build, system libraries and the Go peer.
 
 An expanded unsuppressed TSan run also reports one upstream lock-order graph
 in five keepalive/handshake lifecycle cases: timer callback run lock → static
@@ -139,11 +122,7 @@ reachability argument, not a finding that upstream's general reconfiguration
 API is safe. Preserve the unsuppressed reports; the dependency review release
 gate remains in force. Do not describe that expanded TSan invocation as passing.
 
-The existing capacities in `api.md` remain unchanged. The comparative resource
-qualification and prospective regression bounds below supplement the sustained
-run; dependency security and portability release gates remain in force.
-
-## Observed sustained qualification
+## Results of the Debug run
 
 The 2026-12-28 run used GCC 14.2 Debug, the static dependency closure, glibc
 2.41 and a two-vCPU offline guest, with `WG_INLINE_CRYPTO=1`, inner IPv6,
@@ -158,7 +137,7 @@ the report; a shorter valid smoke cannot satisfy a 7200-second request.
 
 | Observation | Result |
 | --- | --- |
-| Client workload / complete host lane | 7200.850s / 7273.773s |
+| Client workload / complete host run | 7200.850s / 7273.773s |
 | Continuous client / tunnel generations | One PID throughout / four generations |
 | Real peer outages and protected recovery | Three; every recovery verified |
 | Independent authenticated handshakes | 15 in each of four peer lifetimes; captured wire epochs also verified |
@@ -334,7 +313,7 @@ deployment tradeoffs; no global environment mutation or new public API is added.
 The sustained proof is reused only for its byte-identical workload/archive and
 inputs, not attributed to the experimental 256-element build.
 
-## Prospective controlled-host regression bounds
+## Regression thresholds for this host
 
 These bounds are for the same optimized fixture, toolchain and workload. They
 are regression alarms, not an application's memory or latency guarantee.
@@ -377,20 +356,13 @@ All six ELF records matched fresh binary inspection; executable sizes remained
 | 1024 static C++ / inline | 5536–5612 | 0.416 | 1.900 | 78.445 |
 | 1024 static C++ / forced pipeline | 6016–6136 | 1.336 | 0.542 | 87.452 |
 
-The checker now requires unique run/report/process lifetimes and directories,
-matching mode and actual environment, and each profile's own consumer in both
-modes. It requires the exact six unique ELF targets, re-inspects imports/strip
-state, checks complete sampling stages and idle intervals, and re-derives the
-fixed workload's integrity from retained client and independent peer logs.
-These requirements supersede the earlier checker's incomplete identity checks.
+The [benchmark checker](../benchmarks/README.md) validates run order,
+process and binary identities, imports, sampling intervals and peer receipts.
+Earlier versions did not check identity fully.
 
-All 18 actual-record negative checks rejected corrupted evidence, including
-reusing the first repetition in every group, six copies of one ELF record,
-substituting inline records for workers, wrong mode environment/profile binary,
-missing stages/idle metrics, wrong workload or integrity, missing peer cleanup,
-empty host fingerprints, forged imports/strip state and a missing TCP final
-receipt whose log hash had been updated. A valid cloned-record control passed
-before the missing-receipt mutation. Original records remain unchanged; mutated
-copies are separate fixtures. This validation does not reinterpret historical
-exploratory failures as successful runs or extend the sustained proof to an
-experimental resource profile.
+All 18 negative controls rejected altered copies of real runs. They tested
+reused results, cloned ELF records, swapped profiles, missing samples,
+bad workload or cleanup data, and a missing TCP receipt even after its
+log hash changed. A valid copy passed before mutation. The original reports
+and earlier failures remain separate. Only the default pool underwent the
+sustained test.

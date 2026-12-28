@@ -1,73 +1,47 @@
-# C ownership and operation contract
+# C API guide
 
-The self-contained `include/wireguard_client.h` compiles as C17 and C++20.
-`wgc_error_name`, `wgc_config_validate` and open/close/release/cancel/status
-are implemented and exported. The error-name function returns a
-static ASCII error name through a borrowed pointer; callers never free it.
-An unknown error clears that output and returns `WGC_INVALID`.
-The validator checks a bounded owned configuration copy, wipes it and returns;
-it creates no tunnel and makes no readiness claim. A configured resolver must
-pass the same inner destination policy used for future flows.
-Numeric IPv4/IPv6 TCP dial/read/write/shutdown-write/cancel/release are implemented.
-Connected numeric IPv4/IPv6 UDP open/send/recv/cancel/release are implemented.
-Bounded A/AAAA resolution uses the configured inner resolver. Linux x86_64 is
-the only supported client target.
-The TCP, DNS and engine release gates in `dependencies.md` remain blocking.
+Include `wireguard_client.h` from C17 or C++20. On Linux x86_64 you can open
+one tunnel per process, then use it for TCP, connected UDP and DNS. Start
+with [configuration](#validation-and-owned-configuration) and the
+[ownership example](#ownership-example). See [dependencies](dependencies.md)
+for release restrictions.
 
 ## Values and failure results
 
-`wgc_error` is an int32 value: 0 ok, 1 invalid argument, 2 busy (process tunnel
-slot or same-direction operation occupied), 3 policy denied, 4 unsupported,
-5 timeout, 6 canceled, 7 closed/orderly stream EOF, 8 peer reset, 9 DNS failure,
-10 too large/short datagram or answer buffer, 11 resource exhaustion, and
-12 internal failure. These values never contain errno, vendor or exception
-codes. Errors never select a host connection or host resolver.
+Use `wgc_error_name` to get a static ASCII string. Never free it. An unknown
+code clears the pointer and returns `WGC_INVALID`. These signed 32-bit codes
+are independent of errno and vendor errors. None triggers a direct retry.
 
-Address octets are in network order; all other numeric fields are host order.
-Only library families 4 and 6 exist. IPv4 tail octets and endpoint reserved
-fields must be zero. These structs are in-process ABI values, never wire
-encodings; padding and pointer values must never be serialized. Buffers use
-`size_t` for local memory only, with checked conversions before narrower stack
-or packet sizes. No OS descriptors, vendor objects, STL types or allocators
-cross the ABI. Config size/version must equal `sizeof(wgc_config)` and
-`WGC_ABI_VERSION`; status callers supply the corresponding size/version.
-Unknown sizes/versions return unsupported. No prefix policy or omitted family
-ever enables direct access. Key/address/prefix storage is copied during open;
-the caller may wipe/reuse it after return. Keys are binary, never strings.
-There are no executable hooks, hostnames for bootstrap, or custom transports.
+| Value | Meaning | Value | Meaning |
+| --- | --- | --- | --- |
+| 0 | Success | 7 | Closed or orderly stream EOF |
+| 1 | Invalid argument | 8 | Peer reset |
+| 2 | Tunnel slot or direction busy | 9 | DNS failure |
+| 3 | Policy denied | 10 | Message or result too large |
+| 4 | Unsupported | 11 | Resources exhausted |
+| 5 | Timeout | 12 | Internal failure |
+| 6 | Canceled | | |
 
-All valid fixed-layout output locations are reset before validation or resource
-acquisition: handles NULL, byte/answer counts zero, endpoint payloads zero.
-For `wgc_status`, the caller must first provide at least a readable/writable
-size/version header (eight bytes); size truthfully describes writable storage.
-The implementation validates that header and claimed size before touching any
-payload. A short size, unknown layout size or unknown version returns unsupported
-with the entire supplied storage unchanged. It never writes beyond the claimed
-size or attempts to reset an unknown layout. Only after recognizing the exact
-supported size/version does it clear the status payload, preserving size/version,
-before validating the handle or doing work. Error results never expose a
-partial handle. Byte buffers stay unchanged on failure. Output locations must
-not overlap each other or any input/buffer. Null with nonzero length is invalid.
-The caller supplies readable/writable live storage for each claimed range.
+Use network order for address bytes and host order for other numbers.
+Use `WGC_IPV4` or `WGC_IPV6`. Zero IPv4 tail bytes and reserved fields.
+Keep structs in process. Never serialize pointers, padding or local sizes.
 
-Stream writes may succeed with fewer bytes accepted; ownership of that prefix
-has transferred to the library. A caller retries only the remainder. Reads
-and writes complete at their first positive transfer; they never report an
-error after transferring bytes in that call. A timeout/cancel before transfer
-has zero count; cancellation is checked before committing the transfer. Reads
-return available bytes; EOF returns closed with zero bytes after buffered data
-is drained. A zero-length read/write is invalid. Success reports a positive
-count. UDP sends are atomic including valid zero-length inner datagrams; short
-receive buffers consume/drop the whole datagram and return too large with
-the required byte count and cleared source, the sole exception to zero failure
-counts. They never deliver a truncated datagram. Inner zero-length messages
-are distinct from the private outer transport, which carries nonempty frames.
-UDP receive permits zero capacity and a NULL buffer for an empty message;
-a nonempty message then follows the same too-large rule.
-Resolve is synchronous, returns A/AAAA addresses without ports in caller
-storage, and has no partial result on failure. Too small an answer capacity
-returns too large and zero count. Capacity zero is invalid. Results require
-destination policy checks again at dial/send; an answer grants no permission.
+Supply live, nonoverlapping input and output storage. A nonzero length
+requires a buffer. Failures clear valid handle, count and endpoint outputs
+and leave data buffers alone. A short UDP receive reports the required size.
+
+Initialize the eight-byte size/version header of configuration and status
+structs with the exact struct size and `WGC_ABI_VERSION`. Unknown layouts
+return `WGC_UNSUPPORTED` without changing status storage. For a known layout,
+`wgc_status` clears the payload before validating the handle.
+
+## Reading and writing TCP
+
+A successful read or write transfers the first available positive byte count.
+Retry only the unwritten suffix. An error transfers zero bytes. Zero-length
+requests are invalid. After buffered data drains, EOF returns `WGC_CLOSED`
+with count zero. A write accepts bytes into a queue. Only the application
+protocol can tell you whether the peer processed them.
 
 ## Operation signatures
 
@@ -115,85 +89,61 @@ void wgc_udp_release(wgc_datagram *flow);
 #endif
 ```
 
-Open accepts one static local address per configured family, in either order,
-including IPv6 alone. Inner and outer families are independent. An omitted
-inner family is denied for TCP and UDP before stack allocation. The numeric
-outer peer may use either family. All validated configuration, including keys, is copied
-before startup. Owner starts with the transmit gate closed; the checked outer
-UDP bind, configured device and required workers precede opening that gate and
-publishing the handle. A failed open unwinds acquired resources and publishes
-NULL, without fixture coordination.
+## Opening, monitoring and closing
 
-`wgc_tunnel_status` is exactly 40 bytes on the supported ABI. Existing state,
-terminal-error and byte-counter fields retain offsets 8, 12, 16 and 24.
-The appended uint32 `authenticated` (offset 32) is one after a successful
-handshake observed in this tunnel generation, otherwise zero; `reserved`
-(offset 36) is always zero. OPEN means local readiness, not authenticated
-connectivity. Authentication is historical, not a current reachability or
-liveness promise: a silent/wrong-key peer never sets it, and later network
-loss does not clear a prior handshake. Counters are the engine peer's sanitized
-TX/RX byte snapshot, including protocol overhead; they are not app-delivery
-acknowledgments. Close preserves the final available snapshot. Callers must
-provide the exact current size/version; the earlier 32-byte status layout,
-short/unknown sizes and unknown versions are rejected without any writes.
+`wgc_open` copies the validated configuration and starts the stack with
+transmission disabled. It enables transmission and returns a handle only
+after the outer UDP bind, device and workers are ready. Failure cleans up
+and returns a null handle.
 
-Cancel closes transmit admission and wakes both engine adapters without freeing
-their contexts. It is sticky and appears as canceled in status; the caller must
-still close to join workers and release the process slot. Status and control
-calls serialize internally. Closed references may coexist with a new tunnel;
-status stays tied to their original snapshot. Release requires quiescent caller
-references and finishes cleanup when explicit close was omitted.
-Close serializes secret erasure with other control calls and releases the live
-process slot only after workers, owner state and owned keys are gone. A terminal
-transport error is retained through cancel and close, including unexpected
-closed from a live bind; deliberate cancellation remains a distinct sticky
-canceled result in status. Repeated close returns the same terminal error
-without repeating cleanup or key erasure. Closed handles retain status storage,
-with no tunnel descriptors, workers or keys. No automatic reconnect occurs;
-the host cancels/closes and explicitly opens a new validated configuration.
+`WGC_STATE_OPEN` means local startup succeeded. Check `wgc_status` for
+`terminal_error`. The `authenticated` flag records a successful handshake
+since open and stays set after connectivity loss. TX and RX counts include
+protocol overhead. They cannot confirm application delivery.
 
-Open reserves the sole live tunnel slot only for a fully validated configuration
-and publishes a handle only after complete startup. Close shuts admission,
-cancels outstanding calls, joins workers and releases transport resources;
-it is idempotent on a live closed handle and returns the terminal cleanup error
-if any. That error cannot justify fallback. Status remains available until
-release. Closed tunnel references can coexist with a new live tunnel but cannot
-reach it. Flow handles retain their parent internally until flow release.
-Tunnel release always performs close, even while flow references retain its
-storage. It joins workers, wipes keys and frees the process slot before returning;
-retained streams then return closed and retain only their closed parent storage.
-Tunnel close invalidates their operations and wakes waiters; their storage
-remains valid until their own release. Flow cancel is sticky and aborts both
-directions, wakes waiters and prevents new operations. Tunnel cancel requests
-sticky cancellation of all pending/new work; explicit close completes cleanup.
-Shutdown-write orders FIN after accepted bytes and preserves stream reads;
-it shares write-direction admission and is idempotent after success. The first
-queue-locked request permanently rejects later writes, even if its wait times
-out; retry shutdown-write to observe completion. A zero/finite timeout before
-queue admission records no request. Success means FIN entered the stack send
-queue behind all accepted bytes, not that the peer acknowledged it. Deferred
-allocation retries on sent/poll or the stack close-pending timer. Cancellation
-or reset wins before a ready observation and wakes either direction. A timeout
-does not retract already accepted bytes or an admitted half-close request. Each UDP flow has one immutable checked remote tuple and one ephemeral
-inner port; it accepts replies only from that tuple. It is not a listener.
-Send uses that tuple and always enforces the inner policy.
+On this ABI, status occupies 40 bytes. State, terminal error, TX, RX,
+authenticated and reserved fields start at offsets 8, 12, 16, 24, 32 and 36.
+Reserved is zero. The previous 32-byte layout is unsupported.
 
-Each successful open/dial/udp_open gives exactly one caller-owned reference.
-There is no public retain operation: share a borrowed pointer only while its
-owner guarantees lifetime. One reader and one writer per flow may overlap;
-second same-direction calls return busy. Resolve/status calls may overlap;
-control close is serialized. Cancel may race use, but release never races any
-use, close, cancel or another release. After workers/callers settle, release
-destroys exactly that reference and is nonthrowing. NULL release is harmless;
-other NULL handles return invalid. Release performs final close/abort if needed,
-but explicit close reports observable cleanup errors. Never reuse a released
-pointer, even to close again. No allocation is freed by a foreign allocator.
+If the outer socket fails permanently, **cancel explicitly**. A pending
+receive can otherwise wait until its deadline. The library never reconnects
+on its own.
 
-## Ownership example (also compiled)
+1. Call `wgc_cancel` to stop new work and wake pending calls. Cancellation
+   sticks. Canceling a flow aborts both directions of that flow.
+2. Let app tasks finish before releasing their handles. `wgc_close` cancels
+   pending work, joins workers, wipes owned keys and frees the process slot.
+   It preserves the first terminal failure across cancel and repeated close.
+3. Read the final status if needed, then call `wgc_release`. Release also
+   closes an open tunnel, but only explicit close reports cleanup errors.
+   Old flow handles keep their original storage and cannot access a new tunnel.
+
+### Half-close
+
+Call `wgc_shutdown_write` to queue FIN behind accepted bytes and keep
+reading. It shares the writer slot. A timeout before admission changes
+nothing. After admission, even a timeout leaves writes permanently closed.
+Repeat the call to check completion. Success means FIN entered the send
+queue. The peer may still have data to send.
+
+### Sharing handles
+
+Each successful open or dial gives you one reference. Borrow it only while
+the owner keeps it alive. There is no public retain call. One reader and one
+writer can overlap per flow. A second call in the same direction returns
+`WGC_BUSY`. Status and lookup calls may overlap. The library serializes close.
+
+Cancel may race active calls. Release must never race use, cancel, close
+or another release. A NULL release is harmless. Other NULL handles are
+invalid. Never free library storage yourself or use a released handle.
+
+## Ownership example
 
 The caller owns config storage, both returned references, and the payload.
-Write may accept only a prefix even when successful. The stream retains the
-tunnel until released; this example explicitly releases it first.
+Write may accept only a prefix even when successful. The stream keeps the
+tunnel alive. This example releases the stream first. Release can discard
+queued data. If you need confirmation, read the application's response
+before releasing the stream.
 
 ```c
 wgc_error ownership_example(const wgc_config *config,
@@ -233,59 +183,37 @@ is described in `porting.md`; native peer/leak evidence is still required.
 
 ## Connected UDP
 
-UDP open creates and binds a private raw-stack PCB on the owner before
-publishing its handle; it does not wait for a handshake or send a datagram.
-Each immutable remote tuple gets a distinct ephemeral inner port, including
-two flows to the same remote. A successful send copies one complete message
-into that flow's owned queue, without promising peer delivery. Send admission
-checks the configured MTU before copying: IPv4 payload is at most MTU minus
-20 IP and 8 UDP bytes (548–1392 bytes with the current MTU range). IPv6 uses
-MTU minus 48 bytes. Fragmentation remains disabled. The owner uses
-connected UDP and the packet policy
-accepts only matching replies after that flow has sent traffic.
+Call `wgc_udp_open` once per remote address and port. Each flow has its own
+inner source port, even for the same destination. Opening binds locally
+without sending data or waiting for a handshake. Only matching replies after
+the first transmission can enter the flow.
 
-Each generation has at most 32 UDP contexts with eight fixed message entries
-per receive queue and per send queue. Each entry holds up to 1392 bytes plus
-length and sender metadata. Retained closed/canceled handles keep their quota
-until release. Empty messages occupy an entry too. Receive copies/consumes one
-entry; short buffers consume/drop it, preserve caller bytes and return only the
-required count with zero source metadata. A zero-capacity receive can consume
-an empty message successfully. One sender and one receiver may overlap, with
-same-direction competitors returning busy. Caller queue waits retain the
-original monotonic deadline; a zero timeout checks once. Close cancels waits,
-detaches PCBs and packet permissions on owner, and retained handles preserve
-only their original generation.
+- `wgc_udp_send` copies one whole message, including an empty one. The maximum
+  payload is MTU minus 28 bytes for IPv4 or 48 for IPv6. Larger messages
+  fail before copying. The stack never fragments them.
+- `wgc_udp_recv` consumes one message. If the buffer is short, the message
+  is lost. You get `WGC_TOO_LARGE`, the required size and a cleared source.
+  Buffer contents stay unchanged. NULL with zero capacity accepts empty messages.
+- One send and one receive may overlap. Under pressure, a zero-time send
+  returns `WGC_RESOURCE`. A waiting send can return `WGC_TIMEOUT`. Neither
+  transfers a message. Excess incoming messages drop whole.
 
-Across all UDP flows, each direction admits at most 128 messages and 32768
-payload bytes. These logical queue limits are separate from the fixed backing
-storage, the packet rings, TCP and lwIP pools. Empty messages charge one slot.
-Both global limits are reserved atomically before a message is copied. Excess
-input is dropped whole with sanitized per-flow and total counters; it never
-blocks the owner. A zero-time send reports `WGC_RESOURCE` when queue admission
-is unavailable; a timed send may wait for quota and returns `WGC_TIMEOUT` at
-its original deadline. Neither failure transfers a message. Private snapshots
-retain message/byte occupancies, peaks, accepted/submitted/consumed counts,
-drop and pressure counts without payload data. UDP loss, duplication and
-reordering remain visible to the caller; the adapter supplies no reliability.
+Each tunnel allows 32 UDP contexts. Each queue holds eight messages of up
+to 1,392 bytes each. Across flows, each direction allows 128 messages and
+32,768 payload bytes. Empty messages cost a slot. Closed or canceled handles
+count until release. See [resource limits](limits.md) for storage and counters.
 
-UDP source ports increase through 49152–65535 without reuse within one tunnel
-generation. Exhaustion returns resource rather than wrapping. Retirement
-detaches the callback, removes the PCB and retires packet permission before a
-context is released; recycled PCB addresses cannot revive an old context.
-Close cancels admitted waits and settles them before destroying manager state.
-Retained closed handles cannot access a new tunnel, including one configured
-with different keys and an endpoint that reuses the same inner source port.
+Source ports run from 49152 through 65535 without reuse until reopen.
+Exhaustion returns `WGC_RESOURCE`. Closing removes callbacks and permissions
+before recycling a flow. Delayed, duplicated or reordered replies can still
+reach your application. If you reuse the same peer and tuple after reopening,
+the peer can encrypt an old reply in the new session. Check an application
+request ID when freshness matters.
 
-UDP itself contains no application-message generation identity. If an operator
-reopens the same peer identity and exact inner tuple, a delayed reply that the
-peer encrypts into the new session after new traffic can be indistinguishable
-from a current reply. No finite waiting period proves otherwise. Applications
-that need freshness must validate their own request identifiers or equivalent
-end-to-end protocol state. Do not treat tuple permission or WireGuard replay
-protection as application response freshness. This limit does not permit
-queued data or stale callbacks from a retired local flow to reach a new one.
+## DNS lookups
 
-## Resolver transport
+Supply a positive answer capacity. If the results do not fit, the call
+returns `WGC_TOO_LARGE` with count zero and leaves the array unchanged.
 
 `wgc_resolve` accepts exactly one family per call (`WGC_IPV4` for A or
 `WGC_IPV6` for AAAA). Names are counted ASCII labels, 1–63 bytes each,
@@ -357,105 +285,36 @@ for verification/SNI rather than a resolved or CNAME target. This metadata
 does not implement TLS or certify a peer. Stream release still requires
 quiescent caller references; callers never free the borrowed name.
 
-## C++ failure containment
+## TCP deadlines and resource limits
 
-Dial atomically pins its tunnel generation without taking the control mutex.
-Slot admission uses nonwaiting mutex attempts and one-millisecond event retries
-capped by the original deadline. Close/cancel is checked before each retry, and
-expired requests publish no new owner work. Completion expiry uses atomic state
-transitions without acquiring a stream mutex, including after an expired wait.
-Numeric TCP uses one owner-created/bound PCB per admitted dial. A handle is
-published only after the actual connected callback. Refusal/reset, cancellation,
-close and the original absolute deadline publish NULL. `tcp_err` is treated as
-notification of an already freed PCB. Omitted families and excluded addresses
-return denied before any PCB or inner traffic. Host TCP is never attempted.
-Dial has one atomic outcome. The connected callback samples the original
-monotonic deadline before marking readiness; a callback observed at or after
-expiry cannot succeed. Timeout may claim a pending dial, while on-time readiness
-wins over timeout. Cancellation/error may claim pending or unpublished readiness.
-The dialing caller publishes success with one atomic transition; whichever
-final transition wins is immutable. Cancellation that wins before publication
-therefore cannot be followed by successful dial completion.
-Each tunnel generation budgets 32 stream contexts, including connecting, live
-and retained canceled/reset/closed handles. Retirement detaches the PCB on owner
-but keeps the context's slot charged until its caller reference is released.
-That final release permits reuse at the next dial without an owner timer;
-unpublished failures that never started a PCB are reclaimed at admission too.
-Failures with a started PCB use the explicit owner wake and cannot be reclaimed
-before their callbacks/permission metadata are retired. Each context has a 16KiB receive ring
-and a 4096-byte owned write ring: aggregate stream payload storage is at most
-512KiB receive plus 128KiB write, separate from metadata, packet queues and
-lwIP's fixed pools. The stack has 32 TCP PCBs, 48 TCP segment slots and a 64KiB
-heap; these shared limits may cause pressure before the stream storage fills.
-Write success commits a copied prefix to that ring, rather than promising stack
-acceptance or peer delivery. Owner drains a bounded prefix by available send
-space and retries ERR_MEM only after sent/poll callbacks or newly queued data.
-Zero-time writes inspect queue readiness without waiting for owner/control or a
-held queue mutex. A full/busy queue reports timeout with zero transferred bytes;
-timed calls keep their original deadline while waiting for queue space or its
-mutex. Reads use the same nonwaiting, deadline-capped queue-lock acquisition,
-including reinspection after a wait expires, and leave the buffer unchanged on
-a zero-transfer failure. Cancellation is observed before the atomic prefix-ownership commit;
-ready queue space wins over timeout at that observation. No owner-side request
-survives a timed-out write and accepts its bytes later. Received pbufs are refused intact
-when storage is unavailable. After local half-close, closing payload is instead
-retained in an owner-held pbuf chain bounded by the effective receive window
-and fixed vendor pools, so PCB retirement cannot discard it. EOF waits for
-that payload to enter the receive ring and drain. Only consumed bytes receive
-`tcp_recved` credit.
-Incoming IP uses the independent fixed RX pbuf pool so a full TCP TX heap
-cannot starve reception of ACKs. This does not enlarge the configured heap,
-stream rings or vendor pools.
-Each context also retains fixed implementation metadata, a private mutex/clock,
-three event owners and one cancellation owner until its storage is released.
-Linux therefore budgets at most 128 retained stream wake descriptors per
-generation. At most 32 concurrent factories may wait for a contended slot
-mutex; each owns two temporary wake descriptors until it returns, for a further
-64 bounded descriptors. Further contending factories return resource exhaustion.
-Retained references to a closed generation keep that generation's charged
-storage; a newly opened generation has its own budget. Stream release requests
-owner-side abort and drops its reference. Retained closed flows cannot reach a new tunnel generation. The
-`examples/numeric_echo.c` embedding function exercises the implemented public
-calls against a separately provisioned 10.77.0.1:8079 peer.
-The public half-close queues FIN behind accepted writes. EOF remains distinct
-from reset, and buffered payload drains before orderly EOF.
-Functional pressure/reordering/retransmission coverage and the explicit
-`TCP_QUEUE_OOSEQ=0` profile do not resolve the TCP security qualification block
-in `dependencies.md`.
+A numeric dial succeeds only if the stack reports a connection before the
+original deadline. Cancellation or an error can win until the caller receives
+the handle. A failed dial returns NULL. Contention retries use at most one
+millisecond of the remaining budget at a time.
 
-The real C entry calls the private `boundary::call` guard around its separately
-linked operation. `std::bad_alloc` (including derived allocation failures)
-becomes resource exhaustion; every other unexpected exception becomes internal
-failure. The guard clears valid output locations before the operation and on
-every error, including explicit routine errors after partial output. No exception
-text, secret data or native error value enters diagnostics. Versioned output
-headers must be validated before supplying a payload reset to the guard.
+Each tunnel has 32 stream slots. Connecting streams and retained closed,
+canceled or reset handles count toward this limit. Release handles promptly.
+Each slot owns a 16 KiB receive ring and a 4 KiB write ring. Shared limits
+of 32 TCP control blocks, 48 segment slots and a 64 KiB stack heap can
+exhaust sooner. See [limits](limits.md) for descriptor and memory budgets.
 
-The private callback guard returns an integration-supplied integer error and
-signals the owner with the same mapped cause. The worker guard signals that
-owner before returning normally to the runtime thread trampoline. Failure sinks
-must be nonthrowing: atomically latch the first cause, stop admitting affected
-work, request cancellation and wake waiters. They must retain callback contexts
-until workers have joined. Guards borrow callables by reference and acquire no
-resources themselves; all fallible acquisition belongs inside the operation.
-Release, output cleanup and destructors remain nonthrowing; explicit close is
-the future observable cleanup-error path. None of these failures opens a host
-connection or invokes host name resolution.
+With a zero timeout, a full or locked write queue returns `WGC_TIMEOUT`.
+A timed-out write cannot accept those bytes later. Reads leave the buffer
+unchanged on failure. The stack credits only consumed bytes. A separate RX
+pool keeps ACKs moving under TX pressure. During half-close the owner keeps
+pending payload until the reader can drain it before EOF.
 
-The C17 fault harness links the exact production API object against a private
-operation double; the shipped archive links only the real operation. It injects
-allocation, standard and non-standard exceptions before each of three resource
-acquisitions and after an ownership move, and also checks explicit error returns.
-Callback/worker doubles run on actual Linux runtime threads, using a poll
-observer to establish a blocked waiter before each fault. They verify the mapped
-cause, exact cleanup counts, live callback context through join, cancellation
-completion, rejection after failure, and cleanup when the test aborts while work
-is held. Test-only linker guards reject socket/resolver/direct-syscall calls and
-have an independent positive interception control. Symbol checks verify the real
-C export and exclude doubles/hooks from the archive. This is bounded API/link
-evidence, not syscall confinement or real vendor callback qualification. Repeat
-these failure cases on each actual adapter callback/acquisition as it lands;
-this step publishes no tunnel, flow, resolver or worker API.
+## Errors at the C boundary
+
+The library maps allocation exceptions to `WGC_RESOURCE` and other unexpected
+exceptions to `WGC_INTERNAL`. It keeps exception text and secrets out of
+diagnostics. Callbacks and workers report errors to their owner. Callback
+storage must outlive the workers. Cleanup and release never throw.
+
+The C17 fault tests inject failures during acquisition and ownership transfer.
+They check cleanup, waiter cancellation, worker joins and rejection of new
+work. Link tests exclude test doubles from the archive. For process-wide
+network checks, see [egress verification](verification.md).
 
 ## Validation and owned configuration
 
@@ -538,7 +397,7 @@ The private factory returns an immutable, noncopyable and nonmovable snapshot.
 Its borrowed `ConfigView` contains spans into owned keys/addresses/prefixes,
 not copies of secret arrays or caller pointers. Consumers keep that snapshot
 alive through their work. The snapshot fixes internal queue limits at 256
-packets and 1MiB; later queue admission must enforce both. Inputs may be wiped or
+packets and 1 MiB. Both limits apply. Inputs may be wiped or
 changed after the call. Caller-owned keys are never wiped by the library.
 Library-owned initial key storage, moved-from storage, failed candidates,
 successful snapshots and backend temporaries use upstream `sodium_memzero` on
@@ -565,7 +424,7 @@ A destination or authenticated remote source needs a configured local source in
 its family and an explicit matching allowed prefix. An exact configured local
 address is required as a transmitted source. Empty routes, omitted families and
 excluded addresses return denied. Resolver validation uses this destination
-rule too; DNS results will need the same check again before flow creation.
+rule too. The library checks DNS answers again before creating a flow.
 
 Unspecified, loopback, IPv4 0/8, multicast, reserved IPv4 240/4 (including the
 limited broadcast), mapped IPv6, malformed IPv4 tails, unknown families and
@@ -579,7 +438,4 @@ overlaps and duplicates for the sole peer. The engine's TX destination and RX
 source trie membership agree with the policy for permitted unicast addresses;
 the policy additionally rejects the special addresses above. Host endpoint
 permission remains separate, including explicitly provisioned loopback peers.
-Private packet-envelope checks and bounded flow-permission metadata are also
-implemented. Actual flow creation, owner/engine wiring, protocol enablement and
-engine startup retain their designated implementation gates; internal permissions
-are not exported flow handles.
+The library checks packet envelopes and keeps flow permissions private.

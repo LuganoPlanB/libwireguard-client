@@ -1,7 +1,7 @@
-# Native private dependency build
+# Build and test on Linux
 
-Supply the three exact archives described by `deps.lock`; no network access is
-performed by configure or build. From the repository:
+Put the three archives from [the dependency lock](../docs/dependencies.md)
+in a local directory. From the repository root, run the offline build.
 
 ```sh
 cmake -S . -B /absolute/scratch/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
@@ -10,12 +10,14 @@ cmake --build /absolute/scratch/debug --verbose -j4
 ctest --test-dir /absolute/scratch/debug --output-on-failure --no-tests=error
 ```
 
-This ordinary offline workflow does not require the independent lab. Peer lanes,
-including distribution, register only when `WGC_INTEROP_LAB_BINARY` is supplied.
-SDK qualification must configure that prebuilt pinned peer explicitly and run
-`ctest --test-dir BUILD --output-on-failure --no-tests=error -L distribution`
-as described in [docs/sdk.md](../docs/sdk.md). The no-tests error is mandatory:
-an absent lab must never count as a passing qualification gate.
+## Test the SDK
+
+The default suite runs without a peer. To test the installed SDK, configure
+with `WGC_INTEROP_LAB_BINARY` pointing to the [local peer](../docs/peer.md).
+Run `ctest --test-dir BUILD --output-on-failure --no-tests=error -L distribution`.
+Without the peer this selects no tests and must fail.
+
+## Build directories and compilers
 
 Repeat with a separate Release directory. Native Linux x86_64 GCC and Clang
 are supported for this build step. The archive gate runs before compiler
@@ -39,14 +41,11 @@ ccache when selected; link commands use the configured compiler directly. Its
 upstream suite is registered separately from the private init/cleanup smoke.
 First-party code uses strict C++20 and the test's narrow C unit uses C17.
 
-`src/internal/lwip_clock.*` supplies lwIP's `sys_now` using the portable Clock.
-The single stack owner initializes it before lwIP and stops it after all stack
-work. Its 32-bit milliseconds wrap as required by lwIP. Initialization reports
-failure; a later clock failure latches an explicit status and freezes the last
-tick. The owner must check that status before/after stack work and stop on error;
-there is no wall-clock or host-timer fallback. Concurrent calls or stop are not
-supported. The smoke injects initialization and active clock failures and checks
-sticky error reporting and restart, in addition to normal dependency cleanup.
+## Private dependencies
+
+The stack owner supplies lwIP's `sys_now` via the portable clock. A clock
+failure freezes the tick and stops stack processing. Tests cover failed
+startup, errors during use and restart.
 
 The explicit object targets select 23 noisetun and 21 lwIP C17 files. They omit
 standard bind, OS TUN, fd cancellation, UAPI, test channels, daemon and fixture
@@ -62,16 +61,10 @@ the configured inner netif MTU below the fixed ceiling. Opt-in `mtu` tests use
 the same prebuilt independent peer as `dual-stack`, with a loopback userspace
 size limiter; no host route, MTU, firewall or resolver changes are required.
 
-All vendor compiler definitions/includes remain private. Linux primitives use
-the existing backend factory; every owned source/header is registered with the
-portability checks. The standalone `tests/platform` suite remains the full
-portable/runtime regression lane. `cmake --install` now stages the relocatable
-SDK described in `docs/sdk.md`, with the public ABI in `include/wireguard_client.h`.
-Lifecycle and numeric TCP dial/read/write/cancel/release exports are implemented.
-TCP write half-close is exported with stream I/O. Connected UDP exports preserve
-whole messages, including empty ones. Bounded resolver, hostname dial and
-borrowed original-name metadata operations are exported. Installed metadata
-keeps C++20 private and exposes only the bundled archive and system threading.
+Keep vendor headers, definitions and C++20 requirements private. Register
+each new source and header with the [portability checks](../docs/porting.md).
+Run the standalone `tests/platform` project as well as the top-level tests.
+Use `cmake --install` to stage the [SDK](../docs/sdk.md).
 
 ## Static archive and namespace
 
@@ -95,7 +88,7 @@ The build enumerates vendor definitions, then uses objcopy to apply the same
 `wgc_private_` symbol mapping to definitions and references, including `sys_now`
 and its separate C++ clock implementation. Undefined system services keep their
 original names. Generated `private-deps/bundle/vendor_prefix.h` must precede
-upstream headers in future C vendor bridges; keep its include path private.
+upstream headers in C bridges. Keep its include path private.
 The namespace is reserved to the library. Private clock C bridge functions and
 the C/C++ probe declarations are not the public API.
 
@@ -112,7 +105,6 @@ and `-pthread`. Whole-archive tests prove every object resolves; their linker
 maps prove all three dependencies and the production clock/backend are reached.
 The collision fixture owns independent sodium/noisetun/lwIP/timer names and
 checks its functions retain their own behavior while the bundle initializes.
-Repeat this audit when public entry points reach the actual production flows.
 
 Final linkage supplies libc, the ordinary C++ standard library and compiler
 runtime through the C++ driver. Depending on compiler/configuration it may also
@@ -121,14 +113,9 @@ appear as a direct system dependency: full upstream PIC sodium contains TLS
 references to `__tls_get_addr`. This is independent of vendor closure; no shared
 sodium, noisetun, lwIP or OpenSSL library is allowed. A fully static libc/C++
 runtime consumer is not claimed here. Do not copy those system runtimes into
-the archive. `private-deps/licenses/` retains verified noisetun LICENSE/NOTICE,
-lwIP COPYING, sodium LICENSE/AUTHORS and deps.lock for later packaging.
+the archive. The installer copies verified license files and `deps.lock`
+from `private-deps/licenses/`.
 
-The archive also contains `resolver.cpp.o` and `resolver_api.cpp.o` for bounded
-A/AAAA lookup over the existing connected inner UDP adapter. The vendor DNS app
-and its advisory remain disabled/release-blocking as recorded in
-`docs/dependencies.md`; no dependency pin or upstream protocol/crypto code changes.
-The `resolver` CTest label includes a parser check and, with the explicit
-`WGC_INTEROP_LAB_BINARY`, a controlled independent local resolver. Rebuild that
-test-only binary from the current `tests/interop` sources before this lane.
-Normal and testing-OFF builds have no Go/Python dependency on that fixture.
+The `resolver` tests check the library's DNS parser. To test transport too,
+rebuild the independent peer from `tests/interop` and supply its path at
+configure time. The SDK does not link Go or the lwIP DNS application.

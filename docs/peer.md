@@ -1,73 +1,38 @@
-# WireGuard peer and standalone Linux qualification
+# Test the client against an independent peer
 
-L12 live acceptance uses the authorized Proton VPN profile for a
-certificate-verified HTTPS request to `ip.me` through a standalone public C API
-consumer linked to the static archive. Its HTTP 200 result must contain the
-same public exit IPv4 as an independent reference client run separately through
-Proton. Host route and DNS settings must remain unchanged. The controlled local
-peer/routed echo, wrong-key and offline regressions remain required. A
-separately managed remote echo server is optional; Proton server logs or
-administrative control over its infrastructure are not required.
-
-Only the authorized operator handles the real profile and its protected input
-outside the source tree. No profile lookup or peer setup belongs in the
-library. Keep keys off command arguments and logs, and retain numeric bootstrap
-data without using host DNS. The live acceptance procedure and retained
-qualification caveat are described below.
+Use the local lab for reproducible TCP, UDP and DNS checks. The Go peer and
+client use separate WireGuard implementations. For an internet check, see
+[the Proton test](#live-proton-https-acceptance). A remote echo server is
+optional.
 
 ## Controlled peer fixture
 
-For the controlled echo fixture, register an ephemeral client public key with
-an independently implemented WireGuard peer, assign an exclusive IPv4 /32
-and/or IPv6 /128, and provide the client with the server
-public key and a numeric UDP endpoint. Bootstrap must not use host DNS. No
-server setup belongs in the library. Obtain infrastructure authorization before
-changing any remote interface, firewall, forwarding setting, route or NAT rule.
-
-The server's peer AllowedIPs must contain each assigned client source /32 or /128, so
-authenticated client packets have both a valid key and a permitted source.
-The client's AllowedIPs must cover every inner service and resolver address;
-the endpoint itself is an outer numeric address, not an inner service. Explicit
-full coverage for an enabled family is `0.0.0.0/0` or `::/0`. Excluded or omitted
-families never permit host fallback. Do not copy lab keys into a deployment.
-
-The administrator must make TCP echo and UDP DNS services reachable inside the
-tunnel, including an echo service outside the tunnel-address subnet. Enable
-forwarding on each router that needs it, permit the relevant service traffic,
-and provide a return route to the client's /32 or /128. Apply NAT only when the
-authorized topology requires it; an echo bound to the peer's own address alone
-does not prove forwarding. Record the implementation/version, endpoint,
-assigned client address, service addresses/ports, permitted prefixes, return
-routes, expected DNS records and a readiness observation from an independent
-reference client before testing the library. Refresh readiness when any of
-these facts change. A readiness failure is a server/environment prerequisite;
-a subsequent library failure against the same ready fixture is a client
-investigation. Neither result alone establishes the cause of a remote outage.
+1. Give the client an exclusive /32 or /128 and register its disposable
+   public key with the server. Supply the server public key and numeric UDP
+   endpoint to the client. Never use host DNS to find the peer.
+2. On the server, allow the assigned client addresses. On the client, allow
+   the inner services and resolver. The outer endpoint is separate.
+3. Check TCP echo on the peer and beyond its subnet, plus UDP DNS. A routed
+   service needs forwarding, firewall permission and a return route. Use NAT
+   only if the approved topology requires it. Get permission before changing
+   any infrastructure.
+4. Record the implementation, endpoint, addresses, ports, routes, prefixes
+   and expected DNS records. Verify them with the reference client first.
+   Repeat after any change. If the reference fails, check the lab before
+   diagnosing the library.
 
 ## Local standalone reference lab
 
-`tests/interop` is an explicit test-only Go module. It pins the official
-WireGuard Go implementation to commit
-`f333402bd9cbe0f3eeb02507bd14e23d7d639280`, module version
-`v0.0.0-20250521234502-f333402bd9cb`, with transitive module hashes in `go.sum`.
-WireGuard protocol, authentication and cryptography are upstream; no noisetun,
-lwIP or client archive is linked. gVisor netstack provides the inner stacks.
-Go 1.23.1 or later is required; the tested host uses Go 1.24.4. This reference
-pin is a reproducibility choice for a synthetic local lab, not a production
-dependency suitability or security approval. Normal library builds have no Go
-requirement and never download modules.
+The test module in `tests/interop` pins wireguard-go
+`v0.0.0-20250521234502-f333402bd9cb` at
+`f333402bd9cbe0f3eeb02507bd14e23d7d639280`. It uses gVisor netstack
+and shares no engine or IP stack with the library. Use Go 1.23.1 or later
+(tested with 1.24.4). Only the lab needs Go.
 
-The lab has separate server and reference-client processes, separate keys and
-separate standard WireGuard UDP binds. There is no coordinator, inherited
-fixture descriptor, kernel TUN, privileged capability, subprocess in the client
-library, host DNS lookup or host route change. No runtime coordinator is needed
-by either endpoint. The optional readiness driver starts and stops its own
-processes; the standalone binaries do not start each other.
-By default, upstream's standard UDP bind listens on wildcard ephemeral
-IPv4/IPv6 addresses and the advertised endpoint is numeric IPv4 loopback.
-Controlled local lanes contact loopback only. The explicit remote controls
-below can select a fixed UDP port and advertise a separately authorized numeric
-address. Use an isolated test host if these listening sockets are unacceptable.
+The server and reference client run separately with their own keys and UDP
+sockets. The driver starts and stops both. By default they advertise IPv4
+loopback and contact only loopback, but the upstream bind listens on wildcard
+IPv4 and IPv6 addresses. Use an isolated host if necessary.
 
 | Item | Lab value |
 | --- | --- |
@@ -107,34 +72,20 @@ python3 "$SOURCE/tests/interop/readiness.py" \
   --binary "$SCRATCH/interop-lab" --work-directory "$SCRATCH"
 ```
 
-Downloads use the Go module proxy/checksum database; retain `go.sum`, exact
-module identities, toolchain identity and build/test evidence. An offline run
-requires these verified modules to be present in the owned cache already. The
-driver rejects root, effective capabilities and a work directory inside the
-source tree. It creates a mode-0700 directory and mode-0600 synthetic input
-files. Readers open with `O_NONBLOCK` before checking regular-file type, so a
-FIFO does not wait for a writer before validation. They reject symlinks, files
-belonging to another UID, files larger than 4096 bytes and group/world
-permissions. It generates fresh keys with OS
-randomness and passes only file paths on
-command arguments. It closes inherited descriptors, removes proxy variables,
-uses finite deadlines, joins/reaps its server and deletes credentials on
-success or failure. Do not dump input files, UAPI state, environment or raw
-payloads to logs. Diagnostics and output contain no keys; the driver scans both
-process logs for every generated key before reporting success.
+Keep the pinned modules and `go.sum` in the verified cache for offline runs.
+The driver refuses root, effective capabilities and scratch inside the repo.
+It creates a 0700 directory and 0600 inputs, generates fresh keys and passes
+only file paths on the command line. It rejects symlinks, FIFOs, foreign
+owners, group or world permissions and files over 4,096 bytes. It closes
+inherited descriptors, removes proxy settings and reaps its processes.
+It scans logs for keys and removes credentials on exit. Never log profiles,
+environment dumps, UAPI state or payloads.
 
-Readiness requires a matching implementation/service map, 4096 unique echoed
-bytes from each service, an exact inner DNS A response, a recorded authenticated
-handshake and positive WireGuard TX/RX counters. It also checks rejection of
-over-permissive secret files, FIFO credentials/readiness and absent readiness
-inputs, explicit advertisement/port agreement, exact endpoint permission and
-default/mismatched-permission refusal for non-loopback metadata, actual router
-forwarding, credential removal and unchanged SHA-256 fingerprints of
-`/proc/net/route`, `/proc/net/ipv6_route` and `/etc/resolv.conf`. The JSON report
-contains executed/failed/skipped counts and elapsed time. These file snapshots
-detect observed changes; they are not an independent syscall/egress observer.
-This reference-probe lane exercises IPv4 and A records. The separate `tests/ip`
-lane exercises numeric IPv4/IPv6 TCP and UDP with both outer families.
+Expect a handshake, positive counters, 4,096 echoed bytes per service,
+a matching DNS A record and actual forwarding. The driver also tests bad
+credentials and readiness files, port mismatches and endpoint permissions.
+Check the JSON report for failures, skips, elapsed time and changes to host
+routes or DNS. Use [guest tests](verification.md) for syscall observation.
 
 For separate manual endpoints, create a fresh mode-0700 directory outside the
 source tree, run `interop-lab -mode generate -directory DIRECTORY`, then run
@@ -154,24 +105,15 @@ the normal locked archive input. Then run:
 ctest --test-dir /absolute/scratch/build --output-on-failure --no-tests=error -L interop
 ```
 
-The explicit binary option is necessary for this lane. Its absence means the
-lane is unconfigured, never passed or skipped-as-success. `BUILD_TESTING=OFF`
-does not inspect or require this option, Python or Go. Before relying on the
-prebuilt binary, inspect `go version -m` and match its module versions/checksums
-against `go.mod`/`go.sum`, or rebuild it from the pinned source as above.
+Without the lab binary, CMake omits these tests. Keep `--no-tests=error`.
+Check `go version -m` against `go.mod` and `go.sum` or rebuild the peer.
+A testing-disabled SDK build needs neither Go nor Python for the lab.
 
 ## Standalone public-API echo consumer
 
-`examples/echo` is a separate Linux x86_64 C++20 CMake project. It needs only
-`include/wireguard_client.h`, `lib/libwireguard-client.a` and the documented
-system C/C++ runtime and thread linkage. It has no vendor/private include paths,
-Go runtime, peer process, coordinator, proxy, TUN interface or child process
-dependency. It does not configure a peer, change host networking, resolve a
-hostname or open a host TCP connection. The library owns its single numeric
-outer UDP socket. The example's Linux file/address parsing stays outside the
-portable library. SDK copying here tests the installed-style consumption
-boundary; relocatable SDK installation and distribution remain the packaging
-milestone's work.
+`examples/echo` links the public header and static archive with the system
+C++ runtime and threads. It uses numeric addresses and one outer UDP socket.
+It never launches the peer. See [SDK installation](sdk.md) for packaging.
 
 ```sh
 mkdir -p "$SCRATCH/sdk/include" "$SCRATCH/sdk/lib"
@@ -191,7 +133,7 @@ Configuration is bounded to 8192 bytes and payload to 65536 bytes. Neither keys
 nor payload bytes belong on command arguments or in logs. The consumer wipes
 its temporary input and key storage, copies configuration through `wgc_open`,
 and releases streams/tunnel with RAII on success and failure. It refuses root.
-The qualification driver additionally requires zero effective capabilities.
+The driver also requires zero effective capabilities.
 
 The configuration is strict newline-delimited text and rejects embedded NUL
 bytes before parsing any field. Protected file opens use `O_NONBLOCK` before
@@ -224,35 +166,25 @@ contains only stage/error, byte counts, authentication history, sanitized
 WireGuard TX/RX counters and elapsed milliseconds. Exit 0 means matching bytes
 and an authenticated handshake; exit 2 means `WGC_TIMEOUT`; other errors exit 1.
 `--observe-ms` (0–1000, default 0) adds an optional post-open observation window
-before that operation budget. It is used by the local qualification harness,
+before that operation budget. It is used by the local test harness,
 and does not change library behavior or add an application callback.
 
-## Controlled local consumer qualification
+## Test the standalone client
 
-`interop-isolated-consumer` copies the public header/archive and the standalone
-example into fresh scratch, builds without access to private include paths,
-checks ELF `NEEDED` entries, and runs an independent reference readiness probe
-before the production consumer. It sends a fresh unique 4096-byte payload to
-the peer service and another to the routed service. The independent Go server
-hashes the bytes it actually receives with SHA-256 and records only service,
-byte count and digest. The driver requires one exact receipt for each matching
-payload digest and no receipt for the negative payloads. Raw payloads and keys
-are never logged.
+The `interop-isolated-consumer` test builds the standalone example in fresh
+scratch with only the public SDK. It inspects ELF imports and runs the
+reference probe first. The client uses `WG_INLINE_CRYPTO=1`.
 
-The driver repeats both services with an unregistered private key, then stops
-and reaps the actual peer process and repeats both services while it is
-offline. The four negative calls must return `WGC_TIMEOUT`, unauthenticated,
-with zero app bytes, within their 1200ms operation budget plus a bounded
-observation/cleanup allowance. The valid cases require full byte equality and
-positive handshake/counter status. Fresh credentials and payload files are
-removed on every exit. All cases close inherited descriptors and stdin, remove
-proxy variables and retain only sanitized logs and receipt digests.
-The controlled lane explicitly sets `WG_INLINE_CRYPTO=1`; it does not use this
-run to claim qualification of every upstream worker configuration.
-Three additional input controls require immediate pre-open rejection of FIFO
-configuration, FIFO payload and a configuration with an embedded NUL in its
-outer address. These controls have two-second process deadlines and must emit
-only an input error, with no tunnel-open event.
+- With valid keys, send a different 4,096-byte payload to each echo service.
+  Require matching bytes, authentication, positive counters and exactly one
+  server receipt per SHA-256 digest.
+- Repeat with an unregistered key, then with the server stopped. All four
+  attempts must time out within the 1,200 ms operation budget plus bounded
+  cleanup. Require zero app bytes, no authentication and no matching receipt.
+- Supply FIFO configuration, a FIFO payload and an embedded NUL in the outer
+  address. Each must fail before open within two seconds, with only an input
+  error. Close inherited descriptors, remove proxy settings and delete keys
+  and payloads on every exit.
 
 When testing an instrumented archive, pass matching sanitizer compile/link
 flags to the fresh standalone example through `CXXFLAGS` and `LDFLAGS`.
@@ -263,31 +195,17 @@ Ordinary consumer imports and the portable core's resolver-symbol checks
 retain their existing restrictions; this runtime allowance does not enable
 host DNS in the library.
 
-During each live consumer the driver samples `/proc` descriptor targets, UID,
-effective capabilities and every thread's child-process list. It requires one
-UDP socket connected to the exact provisioned loopback peer, no TUN descriptor,
-zero effective capabilities and no child process. Pre/post route and DNS file
-fingerprints must match. These are concrete sampled process/configuration
-observations, not a complete syscall trace or the later independent egress
-proof. The controlled server is a separate local process: this lane establishes
-independent implementation compatibility, but does not establish that only the
-app is running on a machine whose peer is separately administered elsewhere.
-
-Each CTest run emits a bounded summary and a path/hash to complete JSON evidence
-containing exact build/consumer commands, six flow cases, three input controls, process snapshots,
-imports, distinct server receipt correlations, pre/post fingerprints and
-cleanup. The consumer executable itself never starts the lab and can be copied
-to an authorized host and pointed at a separately running external peer using
-the same protected-input interface.
+The driver samples `/proc` for one UDP socket connected to the expected
+loopback peer, zero effective capabilities, no TUN and no child process.
+Host routes and DNS must stay unchanged. CTest prints the path and hash of
+the JSON report, including the six flow cases, three input controls,
+commands, imports, snapshots and receipts. Sampling can miss short events.
 
 ## Optional external lab endpoints
 
-This controlled remote echo procedure is optional for L12. Only an authorized
-operator may perform it on separately
-administered infrastructure. The flags select endpoints; they do not grant
-infrastructure authority, provision a host, open a firewall, configure a route
-or assert that a listener is reachable. No automated remote provisioning,
-profile lookup, credential transfer or host configuration is provided here.
+Use these flags only on infrastructure you have permission to test.
+They select endpoints. They do not provision hosts, open firewalls, transfer
+credentials or guarantee reachability.
 
 Build the pinned lab binary for the authorized peer host and verify its module
 identity with `go version -m`; retain its executable digest and the process
@@ -360,68 +278,39 @@ Then the peer operator stops only the owned server process with SIGTERM and
 waits for its exit; repeat both services offline with the valid configuration.
 Use the same finite operation budget and collect absence of delivery. Capture
 the client's pre/post route/DNS fingerprints, ELF imports and live process
-observations without changing host settings. Retain paired client and
-administrator evidence with candidate/binary identities and observation times.
-Retain these observations when electing to qualify a controlled remote echo
-fixture; they are not required for the Proton HTTPS acceptance lane. Successful
-local tests do not supply controlled remote observations. The local endpoint
-tests exercise explicit loopback advertising and exact
-permission, and validate non-loopback acceptance/refusal as metadata without
-sending any non-loopback packet.
+observations without changing host settings.
+Keep the client and server results together with the binary identities
+and test times. A local metadata check cannot prove remote delivery.
 
 ## Live Proton HTTPS acceptance
 
-The authorized operator first runs the independent WireGuard Go reference
-through Proton, resolving the service inside that tunnel and performing a
-certificate-verified HTTPS request to `ip.me`. Retain its public exit IPv4 for
-comparison, then stop and reap the reference process before starting the
-library consumer. Reference resolution supplies numeric service bootstrap;
-this does not implement or qualify the library's deferred DNS API.
+Use an authorized profile outside the source tree. Read it through protected
+input. Never put keys in arguments, environment variables or logs.
 
-Run the standalone public C API consumer against the current static archive
-with the protected Proton configuration and numeric service address. It must
-need no local peer process, inherited fixture descriptors, proxy, TUN or
-elevated rights. The live probe uses OpenSSL memory/custom BIO integration over
-`wgc_read`/`wgc_write`, verifies the TLS hostname and certificate chain for
-`ip.me`, and requires HTTP 200 and an IPv4 matching the reference. OpenSSL is an
-application-level TLS dependency of this probe, not part of the WireGuard
-client archive. The tracked `examples/echo` consumer remains the controlled
-echo regression example; it is not the HTTPS probe.
+1. Run the independent Go client through Proton. Resolve `ip.me` inside the
+   tunnel, verify the certificate and keep the returned IPv4 for comparison.
+   Stop the reference process before starting the library client.
+2. Link a separate HTTPS client to the static SDK. Use the tunnel resolver
+   and `wgc_dial_hostname`, then drive OpenSSL through memory BIOs. Verify
+   the chain and hostname. The tracked echo example does not speak HTTPS.
+3. Require HTTP 200, the same public IPv4, authentication and positive
+   counters. Record binary hashes, timing and the comparison result. Check
+   for one outer UDP socket, no TUN, children or capabilities, and unchanged
+   host routes and DNS. No provider logs or server administration are needed.
 
-Retain the archive and consumer identities, authentication and positive TX/RX
-counters, verified TLS/HTTP/IPv4 comparison, elapsed time, imports and sampled
-process isolation. Compare pre/post route and DNS fingerprints. Together with
-the controlled local payload, wrong-key and offline regressions, these satisfy
-the revised L12 functional acceptance criteria. No controlled remote echo
-receipt, Proton server log or infrastructure change is needed for this lane.
-Independent syscall/egress qualification and the full accumulated suite retain
-their separate gates.
+On 2026-12-27 the first monitored attempt at 12:04:12 UTC authenticated but
+failed to complete TLS/HTTP. The cause remains unknown. Runs at 12:04:48
+and 12:05:16 UTC both succeeded using a numeric service address from the
+reference. A later [Release check](release-audit.md) also tested hostname
+dialing. These results cover the observed requests only.
 
-The root's sanitized observations on 2026-12-27 record two successful live
-runs, starting at 12:04:48 UTC and 12:05:16 UTC, using the same current probe
-binary and archive. Both authenticated, verified TLS, received HTTP 200 and
-matched the independent reference's public IPv4. The root ran the consumer
-with an empty environment after the reference exited and observed one UDP
-socket, no child process or TUN descriptor, and zero effective capabilities.
-Pre/post host route and DNS fingerprints matched. These are retained
-observations at their original times, not a continuous availability claim.
+## UDP, TLS and dual-stack fixtures
 
-An earlier monitored invocation at 12:04:12 UTC authenticated but failed to
-complete verified TLS/HTTP. Its cause was not established and the failure was
-not reproduced in the two subsequent successful runs. Preserve that failed
-observation alongside the successes as a qualification caveat; do not count
-it as a pass or claim that its cause was fixed.
-
-The noisetun independent security review and lwIP TCP/DNS advisory gates in
-`dependencies.md` remain blocking. A successful synthetic lab cannot resolve
-them or establish production readiness. DNS here tests the server/reference
-fixture only. The bounded library resolver now has its own controlled lane
-described below. The connected IPv4 UDP
-ownership lane in `tests/udp` extends this independent local peer with direct
+The IPv4 tests in `tests/udp` use direct
 and routed UDP echo on port 7007 and wrong-source injection from port 7008.
-It sends no DNS queries. Its 24 checks across three MTUs require 27 exact peer
+They send no DNS queries. The 24 checks across three MTUs require 27 exact peer
 message receipts and 27 successful wrong-source transmissions; raw messages
-and keys are never logged. Additional UDP-first lanes use a fresh peer per MTU.
+and keys are never logged. Additional UDP-first tests use a fresh peer per MTU.
 The test-only UDP control service on port 7010 supplies deterministic loss,
 duplicates, reordering, bursts and delayed replies. Pressure/teardown tests
 keep a TCP echo progressing, observe blocked cancellation, reuse PCB addresses
@@ -441,7 +330,7 @@ name/request SHA-256 values, family and service metadata, never keys or payloads
 These additions are test infrastructure, not a production certificate policy.
 
 The independent local peer also provides static `fd77::1` TCP/UDP echo with
-client `fd77::2/128`. The `tests/ip` lane uses numeric loopback endpoints on
+client `fd77::2/128`. The `tests/ip` suite uses numeric loopback endpoints on
 both outer families and checks the four inner/outer combinations plus IPv6-only
 client configurations. It sends no DNS queries and changes no host interface,
 route or resolver. The same pinned independent implementation supplies exact
@@ -449,7 +338,7 @@ payload receipt digests and wrong-sender injection evidence. Its IPv6 service
 is directly attached to the in-memory stack; the routed IPv4 fixture retains
 its separate routing checks. Security release gates remain unchanged.
 
-The `tests/ip/mtu_path.py` lane puts a transparent loopback UDP size limiter
+`tests/ip/mtu_path.py` puts a transparent loopback UDP size limiter
 between that real peer and the client. It counts encrypted frames, models
 outer IP/UDP header sizes, and silently drops frames above a provisioned
 budget. It does not change host routes, MTUs or firewall rules and never opens

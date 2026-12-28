@@ -1,17 +1,11 @@
-# Native Linux baseline
+# Linux build baseline
 
-Observed on 2026-12-26 (UTC), as an ordinary user without installation or
-machine configuration changes. This standalone preflight is test scaffolding;
-it is separate from the production library and the supplied echo experiment.
+On 2026-12-26 an unprivileged user ran the toolchain checks and the supplied
+echo fixture on Linux. These are historical results. For the shipped SDK,
+see [the release assessment](release-audit.md).
 
-## Repository starting point
-
-The source repository is `libwireguard-client/` inside the supplied workspace.
-Its initial `main` commit is `77bd554072359b9b55bc7f99ea4e84d23098deef`
-(`chore: ignore local Debug and Release build directories`). It contains only
-`.gitignore`; there was no existing build or test suite. Work proceeds on
-`feature/libwireguard-client`. The two supplied inputs remain outside this
-repository and are preserved.
+The initial commit `77bd554072359b9b55bc7f99ea4e84d23098deef` contained
+only `.gitignore`. The two reference inputs below live outside the repo.
 
 ## Available prerequisites
 
@@ -89,17 +83,10 @@ not production transport behavior.
 
 ## Optional inventory and limits
 
-Clang/Clang++ 19.1.7 are installed; the full preflight has not been run with
-Clang. Separate minimal GCC C++20 thread programs compiled and ran with
-`-pthread -fsanitize=address`, `-fsanitize=undefined`, and `-fsanitize=thread`;
-all six compile/run commands exited zero. These establish sanitizer availability,
-not sanitizer coverage of the future library. An independent Python IPv6 UDP
-socket bound to `::1` and closed successfully (exit zero).
-
-Missing optional tools: `strace`, `ltrace`, `musl-gcc` (`command -v` returned
-127 for each). No tracing or musl compatibility result is claimed. No required
-L1.1 prerequisite is missing. Production dependency maintenance/security
-selection remains a subsequent check.
+The initial preflight used GCC. Clang 19.1.7 was available. Minimal threaded
+programs ran under ASan, UBSan and TSan separately. An IPv6 UDP probe bound
+to `::1`. The host lacked `strace`, `ltrace` and `musl-gcc`. None was required
+for the smoke tests.
 
 ## Reference echo reproduction
 
@@ -151,67 +138,29 @@ shared sodium selection. Its build emitted two upstream `-Wformat-truncation`
 warnings for thread names in `wg_device.c:342` and `:348`; these are recorded,
 and no build error occurred.
 
-The runner owns an AF_UNIX `SOCK_SEQPACKET` socket pair and launches separate
-server and client executables. Descriptor 3 exchanges their fresh public keys,
-ephemeral outer UDP ports, readiness and completion markers. Secret keys and
-the random application payload are not logged or persisted. Each endpoint
-generates a fresh test keypair, sets its private key on the device, zeros the
-local secret buffer, and adds the other endpoint as its single peer.
+The runner launches two processes. They exchange fresh public keys, ports
+and readiness signals over an inherited Unix socket on descriptor 3. The
+guard binds outer UDP to `127.0.0.1` and `::1`. Only the fixture requires
+both families.
 
-The standard outer UDP adapter opens both families; the guard binds them to
-`127.0.0.1` and `::1`. Both loopback bind/close probes passed. Peer endpoints
-use the exchanged IPv4 loopback UDP ports. This fixture prerequisite does not
-establish a production requirement for an IPv6 outer socket.
-
-Inside the tunnel, the server owns `10.77.0.1` and the client `10.77.0.2`, with
-the other address allowed as a `/32`. The raw lwIP netif has MTU 1420 and uses
-the upstream in-memory channel adapter. Only raw IPv4 TCP is enabled; the
-server listens at inner port 8079. One endpoint thread polls inbound packets
-and lwIP timers at five-millisecond intervals; noisetun has its own workers.
-The client sends 4096 fresh random bytes, the server echoes them, and the
-client compares every received segment against the original bytes.
-
-The watchdog-protected check exited zero and printed
-`PASS: separate client and server`. In that run:
+The client at `10.77.0.2` sends 4,096 random bytes to `10.77.0.1:8079` over
+inner IPv4 TCP. Each side allows the other's /32. The raw lwIP interface
+uses MTU 1420 and polls every 5 ms. The client compares every echoed byte.
+Neither side logs keys or payloads.
 
 | Role | Application bytes received | WireGuard TX / RX bytes | Exit |
 | --- | --- | --- | --- |
 | Client | 4096, compared byte for byte | 4644 / 4588 | 0 |
 | Server | 4096, echoed | 4588 / 4724 | 0 |
 
-Both zero exits follow from the runner's `waitpid`, `WIFEXITED` and
-`WEXITSTATUS == 0` checks. Each endpoint checks `last_handshake_sec > 0`,
-positive TX and RX counters, completion and exactly 4096 bytes before its
-success output. Thus the successful run records both completed-handshake gates;
-the fixture does not print the actual handshake timestamp. Its inner deadline
-is eight seconds and each endpoint also sets a twelve-second alarm.
+Both processes checked the handshake timestamp, counters and byte count
+before exiting successfully. The fixture prints no handshake time. Its
+inner deadline is eight seconds, with a twelve-second process alarm.
 
-`readelf -d` shows `libsodium.so.23` and `libc.so.6` for both endpoints and
-only `libc.so.6` for the runner. `nm` confirms `__wrap_socket` and `__wrap_bind`
-in the endpoint executable. The guard rejects host TCP socket requests and
-forces local UDP binds for linked objects; GNU `--wrap` does not intercept
-hidden calls inside shared libraries. It also does not constrain every send
-destination or arbitrary application code. It is test scaffolding, not a
-production network boundary.
+The endpoints link `libsodium.so.23` and `libc.so.6`. The runner links only
+libc. The socket and bind wrappers block linked host TCP calls and restrict
+local binds. Hidden calls in shared libraries can escape those wrappers.
 
-This reference uses a test-only inherited coordination descriptor, noisetun's
-internal test channel (which can block on a full TX queue), fail-fast checks and
-process-exit reclamation of lwIP state. It establishes one local echo between
-two instances of the same engine, without privilege or host networking changes.
-It does not establish independent-peer interoperability, remote egress, DNS,
-flow concurrency, orderly library lifecycle or a public API. The fixture,
-guard, dependency clones and binaries remain outside the production tree.
-
-## Local evidence
-
-The execution evidence is retained under the assigned task directory's `l1/`:
-`inventory.json` records exact inventory commands, outputs, times and exits;
-`checks.json` records exact Debug/Release commands, original observation times,
-elapsed times and SHA-256-bound complete capture paths; `optional.json` records
-the sanitizer commands/exits and the IPv6 result. `fixture-inspection.json`
-retains the input/archive checks, seven file digests, clean dependency revision
-checks, ELF imports and binary identities. The fixture capture retains build
-warnings and sanitized endpoint counters; `fixture-checks.json` binds those
-logs to exact commands and exits. The supervisor receives the candidate digest
-and complete manifests with these references. These local evidence files are
-not installation or distribution prerequisites.
+This fixture uses the same engine at both ends, a blocking test channel and
+process-exit cleanup. Use [the independent peer](peer.md) for interoperability
+and [guest tests](verification.md) for egress.

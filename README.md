@@ -1,17 +1,18 @@
 # libwireguard-client
 
-Experimental Linux x86_64 static C++20 library with a self-contained C17 API.
-It carries cooperating applications' outbound TCP, UDP and DNS through one
-provisioned WireGuard peer. Only its pinned numeric outer UDP endpoint uses
-host networking. Excluded destinations fail; applications must adapt every
-network dependency to the public API.
+Tunnel an app's TCP, UDP and DNS traffic through one WireGuard peer on
+Linux x86_64 with glibc. No root privileges, TUN device or host route
+changes are needed.
 
-Production readiness is withheld. The independent engine security review and
-known dependency advisory gates in [docs/dependencies.md](docs/dependencies.md)
-remain blocking. Local SDK artifacts and passing synthetic tests do not clear
-those gates. No other client platform is supported.
+Only calls through the SDK use the tunnel. Other sockets keep their
+usual routes. Denied destinations never fall back to the host network.
 
-Build offline with the exact archives in `deps.lock`:
+**Experimental.** An external engine audit is still [required](docs/release-audit.md).
+
+## Build the SDK
+
+Put the three archives from `deps.lock` in a separate directory.
+Build offline from the repository root.
 
 ```sh
 cmake -S . -B /absolute/scratch/release -G Ninja \
@@ -21,12 +22,10 @@ cmake --build /absolute/scratch/release --parallel 4
 cmake --install /absolute/scratch/release --prefix /absolute/SDK
 ```
 
-The SDK contains `include/wireguard_client.h`, `lib/libwireguard-client.a`,
-the `WireGuardClient::Client` CMake target, pkg-config metadata, and
-`share/wireguard-client` with notices, lock, SBOM, build information, patches,
-hashes, documentation and the migration example. Use a separate prefix per ABI
-and build configuration. See [SDK quickstart](docs/sdk.md) for consuming it,
-[API ownership](docs/api.md), [application migration](docs/integration.md),
-[portability](docs/porting.md) and [release checklist](docs/release.md).
-The [qualification ledger](docs/release-audit.md) keeps local pass/fail/unverified
-results separate from production readiness and the remaining external audit.
+## Connect your app
+
+[Link the SDK](docs/sdk.md), include `wireguard_client.h` and
+[configure the tunnel](docs/api.md). Follow the [C, C++ and TLS examples](docs/integration.md)
+to replace socket calls, then [check for leaks](docs/verification.md).
+
+See [resource limits](docs/limits.md) and [porting](docs/porting.md).
