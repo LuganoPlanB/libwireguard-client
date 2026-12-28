@@ -431,6 +431,15 @@ reuses the same peer identity and exact tuple. Leakage,
 other operating systems and future mobile qualification still require the
 native checks documented in `porting.md`.
 
+The TLS fixture additionally listens at inner `fd77::1` on the same TLS ports,
+and the inner DNS service listens at both `10.77.0.1:53` and `[fd77::1]:53`.
+The synthetic `egress-ID.good.dns.example.test` namespace returns the matching
+service family. Disposable fixture certificates include the wildcard for that
+test namespace; normal `lab.example` behavior and negative identity cases stay
+unchanged. Egress-specific DNS and authenticated HTTP request receipts contain
+name/request SHA-256 values, family and service metadata, never keys or payloads.
+These additions are test infrastructure, not a production certificate policy.
+
 The independent local peer also provides static `fd77::1` TCP/UDP echo with
 client `fd77::2/128`. The `tests/ip` lane uses numeric loopback endpoints on
 both outer families and checks the four inner/outer combinations plus IPv6-only
@@ -493,3 +502,9 @@ before querying. All main/alternate resolver packets, classified query counts,
 six independent 4096-byte echo digests (including CNAME/original-identity), actual refused SYNs, inner packet
 destinations and outer socket/host-resolver observations must agree. These
 are memory-only lab routes and listeners, with no host configuration changes.
+
+The test-only `-egress-receipts` server option records successful outer UDP sends
+as hashes, sizes, tuples and timestamps after the standard bind returns success.
+It emits a final count after draining in-flight send receipts at shutdown.
+The egress lab correlates each receipt with independent packet capture; default
+server and probe behavior are unchanged.

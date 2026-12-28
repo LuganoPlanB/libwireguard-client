@@ -167,6 +167,8 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/decisions.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/engine_bridge.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/engine_bridge.h")
 add_subdirectory(examples/portable-client)
+wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/egress/control.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/egress/coexist.cpp")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/ownership.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/autonomous.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/tls_autonomous.cpp"
@@ -185,6 +187,7 @@ if(BUILD_TESTING)
   add_subdirectory(tests/ip)
   add_subdirectory(tests/dns)
   add_subdirectory(tests/consumer)
+  add_subdirectory(tests/egress)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
@@ -193,6 +196,7 @@ wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/dns"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/egress"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")
