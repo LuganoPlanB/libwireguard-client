@@ -56,7 +56,7 @@ def authenticate(directory, work):
     return manifest
 
 
-def boot(inputs, work, control, protected_bundle=None, transition_mode=False):
+def boot(inputs, work, control, protected_bundle=None, transition_mode=False, stress_client=None, soak_seconds=0):
     started = time.monotonic()
     host_before = host_snapshot()
     if host_before['uid'] == 0 or host_before['effectiveCapabilities']:
@@ -93,6 +93,9 @@ def boot(inputs, work, control, protected_bundle=None, transition_mode=False):
             if sha(protected_bundle / name) != bundle_manifest['binaries'][name]:
                 raise RuntimeError('Protected bundle changed')
             shutil.copy2(protected_bundle / name, root / 'lab' / name)
+    if stress_client:
+        shutil.copy2(stress_client, root / 'lab/portable-client')
+        (root / 'lab/soak-seconds').write_text(str(soak_seconds) + '\n')
     launcher = root / 'lab/launch.py'
     launcher.write_text("import json,os,sys\nfrom pathlib import Path\ncaps=int(next(line.split()[1] for line in Path('/proc/self/status').read_text().splitlines() if line.startswith('CapEff:')),16)\nif os.getuid()!=1000 or caps: raise SystemExit(1)\nprint('CLIENT_IDENTITY='+json.dumps({'pid':os.getpid(),'uid':os.getuid(),'caps':caps}),flush=True)\nos.execv(sys.argv[1],sys.argv[1:])\n")
     (root / 'lab/drop.py').write_text("import os,sys\nfrom pathlib import Path\nif not Path('/offline-egress-guest').is_file(): raise SystemExit(1)\nos.setgroups([]);os.setgid(1000);os.setuid(1000)\nos.execv('/usr/bin/python3.13',['/usr/bin/python3.13','/lab/launch.py',*sys.argv[1:]])\n")
@@ -134,9 +137,9 @@ def boot(inputs, work, control, protected_bundle=None, transition_mode=False):
             (run / 'qemu-command.json').write_text(json.dumps(args,indent=2)+'\n')
             with (run / 'console.log').open('wb') as output:
                 process = subprocess.Popen(args, stdout=output, stderr=subprocess.STDOUT)
-                wake = Wakeup(Path(private_qmp)/'monitor', process, run/'power-live.json', run/'console.log', barrier_path, power_nonce)
+                wake = Wakeup(Path(private_qmp)/'monitor', process, run/'power-live.json', run/'console.log', barrier_path, power_nonce, expect_power=not stress_client)
                 try:
-                    process.wait(timeout=240)
+                    process.wait(timeout=soak_seconds + 300 if stress_client else 240)
                 except subprocess.TimeoutExpired:
                     process.kill(); process.wait()
                     wake.finish()
@@ -161,7 +164,7 @@ def boot(inputs, work, control, protected_bundle=None, transition_mode=False):
         raise RuntimeError('Host route/DNS/adapter/privilege state changed')
     if transition_mode:
         report.update(powerEvents=power_events, powerWakeupSucceeded=power_succeeded, powerBarriers=wake.barriers, powerNonce=power_nonce)
-        validate_transitions(report)
+        validate_transitions(report, expected_soak_seconds=soak_seconds if stress_client else 0)
         report['hostRejectedMutations'] = transition_mutations(report)
     else:
         (validate_protected if protected_bundle else validate)(report)
@@ -178,14 +181,20 @@ def main():
     parser.add_argument('--control', type=Path, required=True)
     parser.add_argument('--protected-bundle', type=Path)
     parser.add_argument('--transitions', action='store_true')
+    parser.add_argument('--stress-client', type=Path)
+    parser.add_argument('--soak-seconds', type=int, default=0)
     args = parser.parse_args()
     if args.transitions and not args.protected_bundle:
         parser.error('Transitions require the public SDK bundle')
+    if args.stress_client and (not args.transitions or not 10 <= args.soak_seconds <= 7200 or args.soak_seconds % 10):
+        parser.error('Stress requires transitions and 10..7200 seconds in ten-second steps')
+    if args.soak_seconds and not args.stress_client:
+        parser.error('Soak duration requires the explicit stress client')
     source = Path(__file__).resolve().parents[2]
     work = args.work_directory.resolve()
     if work == source or source in work.parents:
         parser.error('Use owned scratch outside source')
-    boot(args.inputs.resolve(), work, args.control.resolve(), args.protected_bundle.resolve() if args.protected_bundle else None, args.transitions)
+    boot(args.inputs.resolve(), work, args.control.resolve(), args.protected_bundle.resolve() if args.protected_bundle else None, args.transitions, args.stress_client.resolve() if args.stress_client else None, args.soak_seconds)
 
 
 if __name__ == '__main__':

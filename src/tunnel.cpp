@@ -90,7 +90,10 @@ struct Tunnel::Impl {
         if (closed) return;
         closing = true;
         caller_failure.store(Status::closed); active_calls.fetch_or(shut);
-        capture(); close_gate(); owner.cancel_streams();
+        // Mark queued flow work canceled before closing its output gate. An
+        // already running owner send may finish; otherwise a gate rejection
+        // could become a flow-local ERR_IF before cancellation is published.
+        capture(); owner.cancel_streams(); close_gate();
         while (active_calls.load() & ~shut) {
             Deadline now;
             auto status = gate_clock.now(now);
@@ -166,7 +169,7 @@ Status Tunnel::cancel() noexcept {
     if (impl_->closed) return Status::closed;
     impl_->capture(); impl_->snapshot.cancelled = true;
     impl_->caller_failure.store(Status::cancelled); impl_->active_calls.fetch_or(Impl::shut);
-    impl_->close_gate(); impl_->engine.cancel(); impl_->owner.cancel_streams(); return Status::ok;
+    impl_->owner.cancel_streams(); impl_->close_gate(); impl_->engine.cancel(); return Status::ok;
 }
 Status Tunnel::dial_stream(Endpoint destination, Deadline deadline, std::shared_ptr<Stream>& out) noexcept {
     out.reset();

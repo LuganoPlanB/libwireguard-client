@@ -50,6 +50,14 @@ set(WGC_ENGINE_SOURCES
 list(TRANSFORM WGC_ENGINE_SOURCES PREPEND "${nt}/")
 wgc_vendor_c_objects(wgc_noisetun ${WGC_ENGINE_SOURCES})
 target_compile_definitions(wgc_noisetun PRIVATE _POSIX_C_SOURCE=200809L WG_MEMORY_CONSTRAINED=1)
+# A bounded, benchmark-only comparison uses the pin's supported resource knob.
+# Normal builds retain the previously qualified 1024-element profile verbatim.
+if(DEFINED WGC_BENCHMARK_POOL_CAP)
+  if(NOT WGC_BUILD_BENCHMARKS OR NOT WGC_BENCHMARK_POOL_CAP MATCHES "^(256|512|1024)$")
+    message(FATAL_ERROR "WGC_BENCHMARK_POOL_CAP requires benchmarks and 256, 512 or 1024")
+  endif()
+  target_compile_definitions(wgc_noisetun PRIVATE WG_POOL_MAX_ELEMENTS=${WGC_BENCHMARK_POOL_CAP})
+endif()
 target_compile_options(wgc_noisetun PRIVATE -ffunction-sections -fdata-sections -Wall
   -Werror=implicit-function-declaration -Werror=incompatible-pointer-types)
 target_include_directories(wgc_noisetun PRIVATE "${nt}/include" "${nt}/src" "${WGC_SODIUM_PREFIX}/include")

@@ -34,7 +34,7 @@ def validate_client(case):
         if rows or len(opens) != 1 or opens[0]['result'] != 1 or ([r['result'] for r in events(case, 'invalid')] != [1]):
             raise ValueError('Traffic or resource attempt before valid configuration')
         return ({}, [])
-    if not opens or any((row['result'] != 0 for row in opens)) or any((not any((close['generation'] == row['generation'] and (close['result'] == 0 and close['state'] == 3 or (case['scenario'] in ('peer-outage', 'interface-change', 'ipv6-failure') and close['result'] == 12 and (close.get('terminalError') == 12) and (close['state'] == 3))) for close in closes)) for row in opens)):
+    if not opens or any((row['result'] != 0 for row in opens)) or any((not any((close['generation'] == row['generation'] and (close['result'] == 0 and close['state'] == 3 or ((case['scenario'] in ('peer-outage', 'interface-change', 'ipv6-failure') or case.get('soakSeconds')) and close['result'] == 12 and (close.get('terminalError') == 12) and (close['state'] == 3))) for close in closes)) for row in opens)):
         raise ValueError('Missing complete tunnel generation teardown')
     connections = [row for row in rows if row['op'] == 'connect']
     sockets = [row for row in rows if row['op'] == 'socket']
@@ -70,10 +70,14 @@ def validate_client(case):
                         raise ValueError('Send after completed teardown')
                     sent.append({'frame': frames[0], 'socketId': row['socketId'], 'timestamp': row['timestamp']})
     for closed in closes:
+        sockets_in_generation = {key for key, value in allowed.items() if value['generation'] == closed['generation']}
+        faults = [item['atWall'] for item in case['actions'] if item['kind'] in ('peer-stop', 'link-down') and any(allowed[key]['opened'] <= item['atWall'] <= closed['observedWall'] for key in sockets_in_generation)]
+        errors = [row for row in rows if row['socketId'] in sockets_in_generation and row.get('error') in ('ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'EADDRNOTAVAIL') and any(fault <= row['timestamp'] <= allowed[row['socketId']]['closed'] for fault in faults)]
         if closed['result'] == 12:
-            faults = [item['atWall'] for item in case['actions'] if item['kind'] in ('peer-stop', 'link-down')]
-            if not faults or not any((row.get('error') in ('ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN', 'EADDRNOTAVAIL') and faults[0] <= row['timestamp'] <= closed['observedWall'] for row in rows)):
+            if not errors:
                 raise ValueError('Terminal cleanup error lacks matching observed transport fault')
+        if case.get('soakSeconds') and errors and (closed['result'] != 12 or closed.get('terminalError') != 12):
+            raise ValueError('Generation transport error lost during close')
     kind = case['scenario']
     if kind == 'missing-route' and ([r['result'] for r in events(case, kind)] != [3] or sent):
         raise ValueError('Missing route failed open')
@@ -146,8 +150,66 @@ def validate_inner(case):
             raise ValueError('No actual guest suspend/resume recovery')
     if case['scenario'] == 'rekey':
         handshakes = [row for epoch in case['peerEpochs'] for row in epoch['handshakes']]
-        if len(handshakes) < 2 or handshakes[-1]['Seconds'] - handshakes[0]['Seconds'] < 115 or any((row['PID'] != case['peerEpochs'][0]['pid'] or row['Received'] == 0 for row in handshakes)) or ([row['count'] for row in events(case, 'udp')] != list(range(131))) or (events(case, 'rekey-complete')[0]['elapsedNs'] < 130000000000):
+        duration = case.get('soakSeconds', 130)
+        count = duration // 10 + 1 if 'soakSeconds' in case else 131
+        expected_udp = list(range(count))
+        interval = 180 if duration == 7200 else 14
+        if 'soakSeconds' in case:
+            expected_udp = [value for number in range(count) for value in ([number, count - 1 + number // interval] if number and number % interval == 0 and number < count - 1 else [number])]
+        if len(handshakes) < 2 or handshakes[-1]['Seconds'] - handshakes[0]['Seconds'] < 115 or any(row['PID'] != epoch['pid'] or row['Received'] == 0 for epoch in case['peerEpochs'] for row in epoch['handshakes']) or ([row['count'] for row in events(case, 'udp')] != expected_udp) or (events(case, 'rekey-complete')[0]['elapsedNs'] < duration * 1000000000):
             raise ValueError('Real production-timer authenticated rekey missing')
+        if 'soakSeconds' in case:
+            successful = ('udp', 'dial', 'transfer', 'loss-reorder', 'resources', 'baseline-resources', 'closed-resources', 'rekey-complete')
+            if any(row['result'] != 0 for phase in successful for row in events(case, phase)):
+                raise ValueError('Mixed workload operation or protected recovery failed')
+            expected = list(range(0, count, 6))
+            expected_tcp = [value for number in range(count) for value in ([number] if number % 6 == 0 else []) + ([count - 1 + number // interval] if number and number % interval == 0 and number < count - 1 else [])]
+            if any([row['count'] for row in events(case, phase)] != expected for phase in ('loss-reorder', 'resources')) or any([row['count'] for row in events(case, phase)] != expected_tcp for phase in ('dial', 'transfer')) or case['controlReceipts'] != ['UDP_CONTROL operation=loss sent=6 dropped=1 duplicated=1 reordered=1'] * len(expected):
+                raise ValueError('Mixed soak workload or independent loss/reorder receipts missing')
+            restarts = (duration // 10 - 1) // interval
+            epochs = case['peerEpochs']
+            if len(epochs) != restarts + 1 or len(events(case, 'opened')) != restarts + 1 or len(events(case, 'outage-error')) != restarts or any(row['result'] == 0 for row in events(case, 'outage-error')):
+                raise ValueError('Missing same-process outage/restart recovery')
+            opens, closes = events(case, 'opened'), events(case, 'closed')
+            if [r['generation'] for r in opens] != list(range(1, restarts + 2)) or [r['generation'] for r in closes] != list(range(1, restarts + 2)):
+                raise ValueError('Missing unique ordered soak generation lifetimes')
+            if closes[-1]['result'] != 0 or closes[-1]['terminalError'] != 0 or closes[-1]['state'] != 3:
+                raise ValueError('Final healthy generation did not close successfully')
+            for phase in ('udp', 'dial', 'transfer', 'resources', 'loss-reorder'):
+                for row in events(case, phase):
+                    number = row['count']
+                    generation = (number - count + (2 if phase == 'udp' else 1)) if number >= count else 1 + max(0, (number - 1) // interval)
+                    if row['generation'] != generation or not opens[generation-1]['observedWall'] <= row['observedWall'] <= closes[generation-1]['observedWall']:
+                        raise ValueError('Mixed phase not bound to its generation lifetime')
+            if any(len(epoch['handshakes']) < 2 or epoch['handshakes'][-1]['Seconds'] - epoch['handshakes'][0]['Seconds'] < 115 for epoch in epochs):
+                raise ValueError('Missing independent production rekey in a sustained peer epoch')
+            initial = events(case, 'baseline-resources')
+            returned = events(case, 'closed-resources')
+            if len(initial) != 1 or len(returned) != restarts + 1 or initial[0]['liveCppAllocations'] != 0:
+                raise ValueError('Missing same-process quiescent lifecycle baselines')
+            for row in returned:
+                if row['liveCppAllocations'] != 0 or row['threads'] != initial[0]['threads'] or row['handles'] != initial[0]['handles'] or row['liveHeapBytes'] + row['mappedHeapBytes'] > initial[0]['liveHeapBytes'] + initial[0]['mappedHeapBytes'] + 262144:
+                    raise ValueError('Soak generation resources failed to return to process baseline')
+            if [r['generation'] for r in returned] != list(range(1, restarts + 2)) or any(not closes[i]['observedWall'] <= row['observedWall'] <= (opens[i+1]['observedWall'] if i < restarts else case['exitedWall']) for i, row in enumerate(returned)):
+                raise ValueError('Quiescent resources not bound to each closed generation')
+            for index in range(restarts):
+                outage, restart = events(case, 'outage-ready')[index], events(case, 'restart-ready')[index]
+                recovered = next(row for row in events(case, 'udp') if row['count'] == count + index)
+                if outage['generation'] != index + 1 or restart['generation'] != index + 1 or recovered['generation'] != index + 2:
+                    raise ValueError('Outage and protected recovery crossed generation identities')
+                if not outage['observedWall'] <= epochs[index]['stoppedWall'] <= events(case, 'outage-error')[index]['observedWall'] <= restart['observedWall'] <= epochs[index+1]['startedWall'] <= recovered['observedWall']:
+                    raise ValueError('Peer restart not correlated with active transfer and recovery')
+            samples = events(case, 'resources')
+            if len(samples) < 3:
+                raise ValueError('Insufficient repeated quiescent resource checkpoints')
+            if any(type(row.get('liveCppAllocations')) is not int or row['liveCppAllocations'] < 0 for row in samples):
+                raise ValueError('Missing live allocation counts')
+            warm = samples[1:]
+            baseline = warm[0]
+            if any(row['result'] or row.get('liveCppAllocations') != baseline.get('liveCppAllocations') or row['threads'] != baseline['threads'] or row['handles'] != baseline['handles'] or row['liveHeapBytes'] + row['mappedHeapBytes'] > baseline['liveHeapBytes'] + baseline['mappedHeapBytes'] + 262144 for row in warm):
+                raise ValueError('Post-warmup live resources exceed soak bounds')
+            if duration >= 7200 and len(handshakes) < 10:
+                raise ValueError('Insufficient independent rekey epochs over two-hour soak')
 
 def peer_sends(case):
     result = []
@@ -202,8 +264,11 @@ def validate_power(report):
     if before['ns'] >= after['ns'] or any(row.get('powerNonce') != nonce or row['pids'] != report['observerPids'] or row['statuses'] != {'capture': None, 'resolverTracer': None} for row in (before, after)):
         raise ValueError('Missing nonce-bound healthy observer power boundaries')
 
-def validate(report):
-    if any((report.get(key) != value for key, value in {'executed': len(MATRIX), 'passed': len(MATRIX), 'failed': 0, 'skipped': 0}.items())):
+def validate(report, expected_soak_seconds=None):
+    if expected_soak_seconds is not None and report.get('soakSeconds', 0) != expected_soak_seconds:
+        raise ValueError('Guest report does not match requested transition/soak duration')
+    matrix = [('rekey', 6, 4, False)] if report.get('soakSeconds') else MATRIX
+    if any((report.get(key) != value for key, value in {'executed': len(matrix), 'passed': len(matrix), 'failed': 0, 'skipped': 0}.items())):
         raise ValueError('Transition report counts incomplete')
     if report.get('classificationErrors'):
         raise ValueError('Unaccounted transition packets')
@@ -212,7 +277,8 @@ def validate(report):
     if 'hostBefore' in report:
         if report['hostBefore'] != report['hostAfter'] or report['hostBefore']['uid'] == 0 or report['hostBefore']['effectiveCapabilities']:
             raise ValueError('Host configuration/privileges changed')
-        validate_power(report)
+        if not report.get('soakSeconds'):
+            validate_power(report)
     resolver = report['resolverTrace']
     roots = {r['pid'] for r in resolver['execs'] if r['path'] == '/usr/sbin/nscd'}
     reachable = set(roots)
@@ -221,8 +287,10 @@ def validate(report):
     if len(roots) != 1 or not resolver['events'] or any((r['family'] in (4, 6) or r['pid'] not in reachable or resolver['exits'].get(str(r['pid'])) not in (0, -15) for r in resolver['events'])):
         raise ValueError('Delegated resolver observation incomplete or used')
     cases = report['cases']
-    if [(c['scenario'], c['innerFamily'], c['outerFamily'], c['outerLab']) for c in cases] != MATRIX:
+    if [(c['scenario'], c['innerFamily'], c['outerFamily'], c['outerLab']) for c in cases] != matrix:
         raise ValueError('Incomplete transition matrix')
+    if report.get('soakSeconds') and (cases[0].get('soakSeconds') != report['soakSeconds'] or not 130 <= report['soakSeconds'] <= 7200 or report['soakSeconds'] % 10):
+        raise ValueError('Invalid soak duration identity')
     adapters = {item['name']: item['index'] for item in report['interfaces']}
     if set(adapters) != {'lo', 'egress0'} or len(set(adapters.values())) != 2 or any((type(value) is not int or value <= 0 for value in adapters.values())):
         raise ValueError('Missing authorized adapters')
@@ -232,11 +300,12 @@ def validate(report):
     health = report['observerHealth']
     if set(pids) != {'capture', 'resolverTracer'} or len(set(pids.values())) != 2 or any((type(value) is not int or value <= 0 for value in pids.values())) or (not health) or (health[0]['phase'] != 'ready') or (health[-1]['phase'] != 'stop') or any((r['pids'] != pids or r['statuses'] != {'capture': None, 'resolverTracer': None} for r in health)):
         raise ValueError('Observer blind interval or identity missing')
-    suspended_case = next((case for case in cases if case['scenario'] == 'suspend-resume'))
-    before_suspend = [row for row in health if row['phase'] == 'before-suspend']
-    after_suspend = [row for row in health if row['phase'] == 'after-suspend']
-    if len(before_suspend) != 1 or len(after_suspend) != 1 or (not suspended_case['startedNs'] < before_suspend[0]['ns'] < after_suspend[0]['ns'] < suspended_case['exitedNs']):
-        raise ValueError('Missing same-observer suspend/resume boundaries')
+    if not report.get('soakSeconds'):
+        suspended_case = next((case for case in cases if case['scenario'] == 'suspend-resume'))
+        before_suspend = [row for row in health if row['phase'] == 'before-suspend']
+        after_suspend = [row for row in health if row['phase'] == 'after-suspend']
+        if len(before_suspend) != 1 or len(after_suspend) != 1 or (not suspended_case['startedNs'] < before_suspend[0]['ns'] < after_suspend[0]['ns'] < suspended_case['exitedNs']):
+            raise ValueError('Missing same-observer suspend/resume boundaries')
     if [r['id'] for r in report['packetRows']] != list(range(report['captureCount'])):
         raise ValueError('Missing packet identity')
     remaining, peer, receives, allowed, ports = ({}, {}, {}, {}, {})
@@ -249,7 +318,8 @@ def validate(report):
             raise ValueError('Missing per-case clean topology boundary')
         begin = [r for r in health if r['phase'] == 'before-' + str(index)]
         end = [r for r in health if r['phase'] == 'after-' + str(index)]
-        if len(begin) != 1 or len(end) != 1 or (not health[0]['ns'] <= begin[0]['ns'] < case['startedNs'] < case['exitedNs'] <= end[0]['ns'] < health[-1]['ns']) or (case['exitedWall'] - case['startedWall'] > (150 if case['scenario'] == 'rekey' else 25)):
+        maximum_seconds = case['soakSeconds'] + 60 if case.get('soakSeconds') else 150 if case['scenario'] == 'rekey' else 25
+        if len(begin) != 1 or len(end) != 1 or (not health[0]['ns'] <= begin[0]['ns'] < case['startedNs'] < case['exitedNs'] <= end[0]['ns'] < health[-1]['ns']) or (case['exitedWall'] - case['startedWall'] > maximum_seconds):
             raise ValueError('Unbounded transition or missing observation interval')
         allowed[index], remaining[index] = validate_client(case)
         validate_inner(case)
@@ -333,6 +403,8 @@ def validate(report):
             raise ValueError('Missing actual WireGuard epoch transition in captured frames')
 
 def mutations(report):
+    if report.get('soakSeconds'):
+        return soak_mutations(report)
 
     def first_case(r):
         return next((c for c in r['cases'] if c['scenario'] == 'restart'))
@@ -394,4 +466,50 @@ def mutations(report):
             rejected.append(label)
         else:
             raise ValueError('Invalid transition evidence accepted: ' + label)
+    return rejected
+
+def soak_mutations(report):
+    def resources(r):
+        return events(r['cases'][0], 'resources')[-1]
+    def failed_phase(r, phase, receipts=None):
+        events(r['cases'][0], phase)[-1]['result'] = 12
+        if receipts:
+            r['cases'][0][receipts].pop()
+    def erase_second_fault(r):
+        case = r['cases'][0]
+        faults = [row for row in case['trace']['events'] if row.get('error') == 'ECONNREFUSED']
+        fault = faults[1] if len(faults) > 1 else faults[0]
+        fault['error'] = 'EAGAIN'
+    checks = {
+        'failedLastUDPWithReceiptRemoved': lambda r: failed_phase(r, 'udp', 'udpReceipts'),
+        'failedLastTransferWithReceiptRemoved': lambda r: failed_phase(r, 'transfer', 'tcpReceipts'),
+        'failedLastDial': lambda r: failed_phase(r, 'dial'),
+        'invalidLossReceipt': lambda r: r['cases'][0]['controlReceipts'].__setitem__(-1, 'invalid'),
+        'failedHealthyFinalClose': lambda r: events(r['cases'][0], 'closed')[-1].update(result=12, terminalError=12),
+        'wrongMixedGeneration': lambda r: events(r['cases'][0], 'transfer')[-1].update(generation=999),
+        'wrongRequestedDuration': lambda r: r.update(soakSeconds=0),
+        'missingRekeyAuthentication': lambda r: r['cases'][0]['peerEpochs'][0].update(handshakes=[]),
+        'heapGrowth': lambda r: resources(r).update(liveHeapBytes=2**40),
+        'orphanThread': lambda r: resources(r).update(threads=10000),
+        'leakedHandle': lambda r: resources(r).update(handles=10000),
+        'missingSlowReadIntegrity': lambda r: r['cases'][0].update(phases=[p for p in r['cases'][0]['phases'] if p['phase'] != 'transfer']),
+        'missingLossReceipt': lambda r: r['cases'][0]['controlReceipts'].pop(),
+        'captureDrop': lambda r: r.update(captureDrops=1),
+        'missingPeerSend': lambda r: r['cases'][0]['peerEpochs'][0]['sends'].pop(),
+        'missingRecovery': lambda r: r['cases'][0].update(peerEpochs=[]),
+    }
+    if any(row.get('error') == 'ECONNREFUSED' for row in report['cases'][0]['trace']['events']):
+        checks['unrelatedGenerationFault'] = erase_second_fault
+        checks['wrongFaultWindow'] = lambda r: next(row for row in r['cases'][0]['trace']['events'] if row.get('error') == 'ECONNREFUSED').update(timestamp=0)
+    if events(report['cases'][0], 'outage-ready'):
+        checks['wrongRecoveryGeneration'] = lambda r: next(row for row in events(r['cases'][0], 'udp') if row['count'] >= r['soakSeconds'] // 10 + 1).update(generation=1)
+    rejected = []
+    for label, operation in checks.items():
+        changed = copy.deepcopy(report); operation(changed)
+        try:
+            validate(changed, expected_soak_seconds=report['soakSeconds'])
+        except ValueError:
+            rejected.append(label)
+        else:
+            raise ValueError('Invalid soak evidence accepted: ' + label)
     return rejected

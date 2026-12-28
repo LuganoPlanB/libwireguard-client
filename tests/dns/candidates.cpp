@@ -191,6 +191,8 @@ int main() {
             require(wgc_stream_server_name(raw, &text, &length) == WGC_OK && !text && !length, "numeric dial no invented hostname"); ++checks;
         }
         require(wgc_close(tunnel.get()) == WGC_OK, "close changed resolver generation");
+        if (!(checks == 22 && dns_packets == 16 && !denied_packets && routed_syn == routed_before_timeout && refused_syn >= 2 && sockets == 2 && connects == 2 && !host_queries && !invalid_network))
+            std::cerr << "candidate totals checks=" << checks << " dns=" << dns_packets << " denied=" << denied_packets << " routed=" << routed_syn << '/' << routed_before_timeout << " refused=" << refused_syn << " sockets=" << sockets << " connects=" << connects << " host=" << host_queries << " invalid=" << invalid_network << '\n';
         require(checks == 22 && dns_packets == 16 && !denied_packets && routed_syn == routed_before_timeout && refused_syn >= 2 &&
                 sockets == 2 && connects == 2 && !host_queries && !invalid_network, "candidate and outer boundary totals");
         std::cout << "PASS candidates checks=22 outer_sockets=2 host_queries=0 dns_packets=16\n";

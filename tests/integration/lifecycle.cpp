@@ -1,4 +1,5 @@
 #include "wireguard_client.h"
+#include "../stress/quiescence.hpp"
 #include "engine_bridge.h"
 #include "peer.h"
 #include "thread_observer.hpp"
@@ -231,6 +232,8 @@ extern "C" void* __wrap__Znam(std::size_t size) {
 }
 int main(int argc, char** argv) {
     try {
+        // Establish sanitizer-owned helper threads before resource baselines.
+        require(test_quiescence::warm_runtime(), "runtime warmup task settlement");
         require(argc == 2, "case argument"); const std::string_view mode = argv[1];
         if (mode == "join-control") require(thread_observer::missing_join_control(),"missing join was not rejected");
         else if (mode == "layout") layout_case();

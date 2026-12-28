@@ -1,4 +1,5 @@
 #include "wireguard_client.h"
+#include "../stress/quiescence.hpp"
 #include "internal/api_handles.hpp"
 #include "vendor_prefix.h"
 extern "C" {
@@ -327,6 +328,8 @@ extern "C" err_t __wrap_wgc_private_udp_send(udp_pcb* pcb,pbuf* packet) {
 }
 int main(int argc,char** argv) {
     try {
+        // TSan starts its runtime helper lazily at the first thread creation.
+        require(test_quiescence::warm_runtime(), "runtime warmup task settlement");
         require(argc==2,"mode required"); const std::string mode=argv[1]; Input input;
         const auto descriptors=std::distance(std::filesystem::directory_iterator("/proc/self/fd"),std::filesystem::directory_iterator{});
         const auto threads=std::distance(std::filesystem::directory_iterator("/proc/self/task"),std::filesystem::directory_iterator{});
