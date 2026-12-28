@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.20)
 # This gate deliberately precedes compiler detection, extraction and any build.
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/probes/VerifyInputs.cmake")
 wgc_verify_inputs("${WGC_INPUT_DIR}")
-project(WireGuardClient LANGUAGES C CXX)
+project(WireGuardClient VERSION 0.1.0 LANGUAGES C CXX)
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SourcePaths.cmake")
 include(CTest)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Portability.cmake")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -161,7 +162,8 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/header.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/config_snapshot.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/config_parity.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform/network_guard.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform/network_guard.hpp")
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform/network_guard.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform/distribution_contract.cpp")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/decisions.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/envelopes.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/engine_bridge.c"
@@ -172,7 +174,7 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/egress/control.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/egress/coexist.cpp")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/consumer.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/cycles.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/close_send.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/quiescence.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/quiescence.hpp")
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/quiescence.hpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/retirement.cpp")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/limits.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/limits_bridge.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/limits_bridge.h")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/empty.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/consumer.cpp")
@@ -184,6 +186,7 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/ownership.cp
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/tls_autonomous.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/lookup_guard.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/lookup_control.cpp")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Install.cmake")
 if(BUILD_TESTING)
   add_subdirectory(tests/link)
   add_subdirectory(tests/api)
@@ -199,6 +202,7 @@ if(BUILD_TESTING)
   add_subdirectory(tests/consumer)
   add_subdirectory(tests/egress)
   add_subdirectory(tests/stress)
+  add_subdirectory(tests/distribution)
 endif()
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
@@ -213,3 +217,4 @@ wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")
+wgc_map_registered_source_paths()

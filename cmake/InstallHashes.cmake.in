@@ -1,0 +1,11 @@
+# Hash only files installed by this invocation, relative to the SDK root.
+set(root "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+set(entries "")
+foreach(file IN LISTS CMAKE_INSTALL_MANIFEST_FILES)
+  file(RELATIVE_PATH relative "${CMAKE_INSTALL_PREFIX}" "${file}")
+  file(SHA256 "$ENV{DESTDIR}${file}" digest)
+  list(APPEND entries "${digest}  ${relative}")
+endforeach()
+list(SORT entries)
+string(REPLACE ";" "\n" entries "${entries}")
+file(WRITE "${root}/@wgc_data_dir@/SHA256SUMS" "${entries}\n")

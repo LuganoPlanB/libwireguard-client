@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/@WGC_PC_PREFIX@
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: WireGuardClient
+Description: Experimental Linux x86_64 outbound userspace tunnel (C ABI)
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -lwireguard-client
+Libs.private: -pthread -lstdc++ -lm
+Cflags: -I${includedir}
