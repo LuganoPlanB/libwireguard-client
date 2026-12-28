@@ -1,4 +1,5 @@
 #include "wireguard_client.h"
+#include "../stress/quiescence.hpp"
 #include "engine_bridge.h"
 #include "lifetime_driver.h"
 #include "thread_observer.hpp"
@@ -412,6 +413,8 @@ extern "C" int __wrap_clock_gettime(clockid_t kind, timespec* value) {
 }
 int main(int argc, char** argv) {
     try {
+        // Initialize sanitizer-owned helper threads before the OS baseline.
+        check(test_quiescence::warm_runtime(), "runtime warmup task settlement");
         check(argc == 2, "case argument"); const std::string_view mode = argv[1];
         if (mode == "join-control") check(thread_observer::missing_join_control(),"missing join was not rejected");
         else if (mode == "cycles") cycles_case();

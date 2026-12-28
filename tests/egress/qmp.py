@@ -9,13 +9,14 @@ import time
 
 class Wakeup:
 
-    def __init__(self, path, process, evidence, console, barrier_path, nonce):
+    def __init__(self, path, process, evidence, console, barrier_path, nonce, expect_power=True):
         self.path = path
         self.process = process
         self.evidence = evidence
         self.console = console
         self.barrier_path = barrier_path
         self.nonce = nonce
+        self.expect_power = expect_power
         self.barriers = []
         self.barrier_remainder = b''
         self.events = []
@@ -63,7 +64,14 @@ class Wakeup:
             enabled = False
 
             def send(command, identity):
-                connection.sendall((json.dumps({'execute': command, 'id': identity}) + '\n').encode())
+                try:
+                    connection.sendall((json.dumps({'execute': command, 'id': identity}) + '\n').encode())
+                except BrokenPipeError:
+                    # A nonsuspending soak guest can complete poweroff before
+                    # the redundant QMP quit. Its process exit is checked by
+                    # the caller, along with the complete guest report.
+                    if command != 'quit' or self.expect_power:
+                        raise
 
             def acknowledge(phase, received):
                 # Both acknowledgements and QMP events use this host clock.
@@ -173,6 +181,6 @@ class Wakeup:
             raise ValueError('Private QMP observer did not stop')
         if self.errors:
             raise ValueError('Private QMP observation failed: ' + ','.join(self.errors))
-        if self.barrier_remainder or len(self.barriers) != 2 or [row['phase'] for row in self.barriers] != ['pre', 'post']:
+        if self.expect_power and (self.barrier_remainder or len(self.barriers) != 2 or [row['phase'] for row in self.barriers] != ['pre', 'post']):
             raise ValueError('Incomplete private guest power barriers')
         return (self.events, self.succeeded)

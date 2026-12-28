@@ -3,6 +3,7 @@
 #include "internal/tunnel.hpp"
 #include "internal/runtime.hpp"
 #include "internal/api_handles.hpp"
+#include "stream.hpp"
 #include "../api/config_fixture.h"
 #include "vendor_prefix.h"
 extern "C" {
@@ -38,6 +39,7 @@ bool leave_waiting{}, release_leave{}, close_waiting{};
 bool read_waiting{};
 bool notify_waiting{}, release_notify{}, callback_enabled{}, callback_waiting{}, release_callback{}, callback_finished{}, dial_finished{};
 bool ready_waiting{}, release_ready{};
+bool ready_callback{}, ready_callback_ok{}, ready_guard_expired{};
 bool expiry_waiting{}, release_expiry{};
 tcp_connected_fn original_connected{};
 std::atomic<int> signal_fault{}, signal_failures{};
@@ -65,11 +67,13 @@ err_t connected_gate(void* argument, tcp_pcb* pcb, err_t error) {
     tcp_connected_fn callback;
     {
         std::unique_lock lock(observation_mutex); callback_waiting = true; observation.notify_all();
-        (void)observation.wait_for(lock, std::chrono::seconds(5), [] { return release_callback; });
+        if (!ready_callback)
+            (void)observation.wait_for(lock, std::chrono::seconds(5), [] { return release_callback; });
         callback = original_connected;
     }
     const auto result = callback(argument, pcb, error);
-    { std::lock_guard lock(observation_mutex); callback_finished = true; observation.notify_all(); }
+    { std::lock_guard lock(observation_mutex); callback_finished = true;
+      ready_callback_ok = error == ERR_OK && result == ERR_OK; observation.notify_all(); }
     return result;
 }
 struct Fixture {
@@ -255,16 +259,28 @@ void run(std::string_view mode) {
         dialer.join();
         require(observed && control == WGC_OK, "observed in-flight connect and cleanup");
         require(result == WGC_CANCELED && !stream, "in-flight dial settled once with NULL");
-    } else if (mode == "callback-timeout" || mode == "callback-cancel" || mode == "ready-cancel") {
+    } else if (mode == "callback-timeout" || mode == "callback-cancel" || mode == "ready-cancel" ||
+               mode == "ready-success" || mode == "ready-success-reject") {
+        const bool success_control = mode == "ready-success" || mode == "ready-success-reject";
+        const bool ready_case = mode == "ready-cancel" || success_control;
+        // Own even an unexpected successful result before any assertion throws.
+        auto* const untouched = reinterpret_cast<wgc_stream*>(1);
+        stream = untouched;
+        struct ReturnedStream {
+            wgc_stream*& value; wgc_stream* sentinel;
+            ~ReturnedStream() { if (value != sentinel) wgc_stream_release(value); }
+        } returned{stream, untouched};
         {
             std::lock_guard lock(observation_mutex);
-            callback_enabled = mode != "ready-cancel";
+            callback_enabled = true;
+            ready_callback = ready_case;
+            ready_callback_ok = ready_guard_expired = false;
             callback_waiting = release_callback = callback_finished = dial_finished = false;
             ready_waiting = release_ready = false;
             expiry_waiting = release_expiry = false;
         }
         std::thread dialer([&] {
-            hold_ready = mode == "ready-cancel";
+            hold_ready = ready_case;
             hold_expiry = mode == "callback-timeout";
             expiry_not_before = std::chrono::steady_clock::now() + std::chrono::seconds(2);
             result = wgc_dial(handle.value, &remote, mode == "callback-timeout" ? 2000000000 : 6000000000, &stream);
@@ -274,11 +290,17 @@ void run(std::string_view mode) {
         {
             std::unique_lock lock(observation_mutex);
             observed = observation.wait_for(lock, std::chrono::seconds(3), [&] {
-                return mode == "ready-cancel" ? ready_waiting : callback_waiting;
+                return ready_case ? ready_waiting : callback_waiting;
             });
         }
         auto canceled = WGC_OK;
-        if (mode != "callback-timeout") canceled = wgc_cancel(handle.value);
+        bool readiness_published = true, held_before_control = true;
+        if (ready_case) {
+            std::lock_guard lock(observation_mutex);
+            readiness_published = callback_waiting && callback_finished && ready_callback_ok;
+            held_before_control = !dial_finished && ready_waiting && !ready_guard_expired;
+        }
+        if (mode != "callback-timeout" && !success_control) canceled = wgc_cancel(handle.value);
         bool finished_while_held = true;
         bool expiry_observed = true;
         if (mode == "callback-timeout") {
@@ -290,7 +312,7 @@ void run(std::string_view mode) {
                 callback_enabled = false; release_callback = true; observation.notify_all();
                 finished_while_held = observation.wait_for(lock, std::chrono::seconds(2), [] { return callback_finished; });
             }
-        } else if (mode != "ready-cancel") {
+        } else if (!ready_case) {
             std::unique_lock lock(observation_mutex);
             finished_while_held = observation.wait_for(lock, std::chrono::seconds(3), [] { return dial_finished; });
         }
@@ -300,13 +322,23 @@ void run(std::string_view mode) {
         }
         dialer.join();
         bool callback_settled = true;
-        if (mode != "ready-cancel") {
+        if (!ready_case) {
             std::unique_lock lock(observation_mutex);
             callback_settled = observation.wait_for(lock, std::chrono::seconds(2), [] { return callback_finished; });
         }
         require(observed && expiry_observed && finished_while_held && callback_settled && canceled == WGC_OK, "held callback/readiness released and all actors settled");
-        require(result == (mode == "callback-timeout" ? WGC_TIMEOUT : WGC_CANCELED) && !stream, "single failure wins held connected callback/readiness; NULL output");
-        if (mode != "callback-timeout") {
+        require(readiness_published && held_before_control && !ready_guard_expired, "real connected callback published before control; caller held at connected entry without guard expiry");
+        if (ready_case)
+            std::printf("ready_callback_published=1 caller_held_before_control=1 guard_expired=0 cancellation=%u result=%d output=%u\n",
+                        mode == "ready-cancel", result, stream != nullptr);
+        require(success_control ? result == WGC_OK && stream && stream != untouched :
+                result == (mode == "callback-timeout" ? WGC_TIMEOUT : WGC_CANCELED) && !stream,
+                "held connected result matches cancellation; uncanceled success control owns output");
+        // Diagnostic negative control: unwind with a real returned stream.
+        // The driver requires this assertion and a clean LeakSanitizer exit.
+        require(mode != "ready-success-reject", "intentional ready-success assertion; owned output released during unwind");
+        wgc_stream_release(stream); stream = nullptr;
+        if (mode != "callback-timeout" && !success_control) {
             wgc_release(handle.value); handle.value = nullptr;
             require(wgc_open(&fixture.values.config, &handle.value) == WGC_OK, "new tunnel after cancellation");
             expected_sockets = 2;
@@ -318,7 +350,7 @@ void run(std::string_view mode) {
             require(wgc_dial(handle.value, &remote, 6000000000, &stream) == WGC_RESET && !stream, "failed-dial slot recovery");
         remote.port = 8079;
         require(wgc_dial(handle.value, &remote, 6000000000, &stream) == WGC_OK && stream, "success after late callback and slot recovery");
-        wgc_stream_release(stream);
+        wgc_stream_release(stream); stream = nullptr;
     } else if (mode == "settle" || mode == "notify") {
         { std::lock_guard lock(observation_mutex); leave_waiting = release_leave = close_waiting = false; }
         { std::lock_guard lock(observation_mutex); notify_waiting = release_notify = false; }
@@ -433,15 +465,25 @@ extern "C" wgc::Status __wrap__ZN3wgc8platform5Event4waitENS_8DeadlineERKNS0_12C
         std::lock_guard lock(observation_mutex); read_waiting = true; observation.notify_all();
     }
     const auto result = __real__ZN3wgc8platform5Event4waitENS_8DeadlineERKNS0_12CancellationE(self, until, token);
-    if (hold_ready && result == wgc::Status::ok) {
-        std::unique_lock lock(observation_mutex); ready_waiting = true; observation.notify_all();
-        (void)observation.wait_for(lock, std::chrono::seconds(5), [] { return release_ready; });
-    }
     if (hold_expiry && result == wgc::Status::timed_out && std::chrono::steady_clock::now() >= expiry_not_before) {
         std::unique_lock lock(observation_mutex); expiry_waiting = true; observation.notify_all();
         (void)observation.wait_for(lock, std::chrono::seconds(5), [] { return release_expiry; });
     }
     return result;
+}
+extern "C" wgc::Status __real__ZN3wgc6Stream9connectedENS_8DeadlineE(wgc::Stream*, wgc::Deadline);
+extern "C" wgc::Status __wrap__ZN3wgc6Stream9connectedENS_8DeadlineE(wgc::Stream* self, wgc::Deadline until) {
+    if (hold_ready) {
+        hold_ready = false;
+        std::unique_lock lock(observation_mutex);
+        // Gate before the first state load, independently of Event::wait's
+        // success/timeout fast paths. The actual owner callback runs normally.
+        if (observation.wait_for(lock, std::chrono::seconds(3), [] { return callback_finished; })) {
+            ready_waiting = true; observation.notify_all();
+            if (!observation.wait_for(lock, std::chrono::seconds(5), [] { return release_ready; })) ready_guard_expired = true;
+        } else { ready_guard_expired = true; observation.notify_all(); }
+    }
+    return __real__ZN3wgc6Stream9connectedENS_8DeadlineE(self, until);
 }
 extern "C" void __real__ZN3wgc5Owner14cancel_streamsEv(wgc::Owner*);
 extern "C" void __wrap__ZN3wgc5Owner14cancel_streamsEv(wgc::Owner* self) {

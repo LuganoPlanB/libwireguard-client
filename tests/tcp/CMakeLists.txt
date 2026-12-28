@@ -10,6 +10,7 @@ target_link_libraries(tcp_dials PRIVATE "${WGC_ARCHIVE_PATH}" Threads::Threads)
 add_dependencies(tcp_dials wireguard-client)
 foreach(entry IN ITEMS socket connect wgc_private_tcp_connect _ZN3wgc6Tunnel8end_callEv
     _ZN3wgc8platform5Mutex4lockEv
+    _ZN3wgc6Stream9connectedENS_8DeadlineE
     _ZN3wgc5Owner14cancel_streamsEv
     _ZN3wgc8platform5Event6signalEv
     _ZN3wgc8platform5Event4waitENS_8DeadlineERKNS0_12CancellationE)
@@ -41,7 +42,7 @@ foreach(mode IN ITEMS duplex tiny slow pressure timed-ready cancel refusal aggre
   set_tests_properties(streams-flow-${mode} PROPERTIES LABELS streams TIMEOUT 180 ENVIRONMENT WG_INLINE_CRYPTO=1)
 endforeach()
 foreach(mode IN ITEMS echo reorder refused unreachable denied cancel close retained release settle notify signal
-    callback-timeout callback-cancel ready-cancel limit-control limit-slots limit-connect limit-expiry limit-cancel limit-close limit-budget)
+    callback-timeout callback-cancel ready-cancel ready-success limit-control limit-slots limit-connect limit-expiry limit-cancel limit-close limit-budget)
   add_test(NAME streams-dial-${mode} COMMAND tcp_dials "${mode}")
   set_tests_properties(streams-dial-${mode} PROPERTIES LABELS streams TIMEOUT 40 ENVIRONMENT WG_INLINE_CRYPTO=1)
 endforeach()

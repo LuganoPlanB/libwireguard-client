@@ -42,6 +42,8 @@ def main():
     if os.getuid() != 0 or not Path('/offline-egress-guest').is_file() or Path('/proc/1/comm').read_text().strip() != 'init':
         raise ValueError('Offline guest required')
     interfaces, topology, memberships = setup_network()
+    soak_seconds = int(Path('/lab/soak-seconds').read_text()) if Path('/lab/soak-seconds').exists() else 0
+    matrix = [('rekey', 6, 4, False)] if soak_seconds else MATRIX
     Path('/proc/sys/net/ipv6/conf/egress0/keep_addr_on_down').write_text('1\n')
     for key in ('accept_ra', 'autoconf', 'router_solicitations', 'dad_transmits'):
         Path('/proc/sys/net/ipv6/conf/egress0', key).write_text('0\n')
@@ -92,7 +94,7 @@ def main():
             health.append({'phase': phase, 'ns': time.monotonic_ns(), 'pids': pids, 'statuses': require_live(observers)})
         until(lambda: require_live(observers) and 'listening on any' in Path('/run/capture-errors').read_text())
         live('ready')
-        for index, (scenario, inner, outer, lab) in enumerate(MATRIX):
+        for index, (scenario, inner, outer, lab) in enumerate(matrix):
             print('EGRESS_PROGRESS=' + json.dumps({'case': index, 'scenario': scenario, 'family': inner}), flush=True)
             private = root / str(index)
             private.mkdir(mode=448)
@@ -108,6 +110,10 @@ def main():
             client_address = ('192.0.2.1' if outer == 4 else 'fd42::1') if lab else '127.0.0.1'
             case = {'scenario': scenario, 'innerFamily': inner, 'outerFamily': outer, 'outerLab': lab, 'peerAddress': peer_address, 'clientAddress': client_address, 'peerPort': port, 'interface': interface if lab else 1, 'peerEpochs': [], 'actions': [], 'phases': [], 'markerHashes': {}, 'nameHashes': {}, 'tcpHashes': {}, 'dnsReceipts': [], 'udpReceipts': [], 'tcpReceipts': []}
             count = 131 if scenario == 'rekey' else 16 if scenario == 'cancel-close' else 3
+            if soak_seconds and scenario == 'rekey':
+                interval = 1800 if soak_seconds == 7200 else 140
+                count = soak_seconds // 10 + 1 + (soak_seconds - 1) // interval
+                case['soakSeconds'] = soak_seconds
             kind = 'nx' if scenario == 'dns-failure' else 'denied' if scenario == 'denied-records' else 'good'
             for number in range(count):
                 value = marker(identity, number)
@@ -159,10 +165,13 @@ def main():
                 case['peerEpochs'].append(epoch)
                 case['actions'].append({'kind': 'peer-stop', 'atWall': stopped})
                 case['dnsReceipts'].extend([[name, int(kind), service] for name, kind, service in re.findall('EGRESS_DNS name_sha256=([a-f0-9]+) type=(\\d+) service=(\\S+)', text)])
+                case.setdefault('controlReceipts', []).extend(re.findall('^UDP_CONTROL operation=loss sent=6 dropped=1 duplicated=1 reordered=1$', text, re.M))
                 for label, key in [('UDP_RECEIPT', 'udpReceipts'), ('RECEIPT', 'tcpReceipts')]:
                     case[key].extend(({'service': service, 'bytes': int(size), 'sha256': sha} for service, size, sha in re.findall('^' + label + ' service=(\\S+) bytes=(\\d+) sha256=([a-f0-9]+)$', text, re.M)))
             start_peer()
             args = ['/lab/portable-client', '--transition', scenario, '--family', str(inner), '--request-id', identity]
+            if soak_seconds and scenario == 'rekey':
+                args += ['--soak-seconds', str(soak_seconds)]
             if lab:
                 args += ['--outer-lab', '--outer-family', str(outer)]
             trace_file = private / 'client.trace'
@@ -175,9 +184,15 @@ def main():
             client_process.stdin.write((provision['private_key'] + '\n' + provision['peer_public_key'] + '\n' + str(port) + '\n').encode())
             client_process.stdin.flush()
             deadline = time.monotonic() + (150 if scenario == 'rekey' else 25)
+            if soak_seconds and scenario == 'rekey':
+                deadline = time.monotonic() + soak_seconds + 60
             identity_seen = False
             while True:
                 require_live(observers)
+                # The two-hour workload is deliberately sparse; abort before
+                # observer RAM can consume the disposable guest's budget.
+                if soak_seconds and ((trace_file.exists() and trace_file.stat().st_size > 64 * 1024 * 1024) or Path('/run/transitions.pcap').stat().st_size > 64 * 1024 * 1024):
+                    raise ValueError('Bounded soak observer storage exhausted')
                 if time.monotonic() > deadline:
                     raise ValueError('Transition client watchdog expired')
                 if not select.select([client_process.stdout], [], [], 0.1)[0]:
@@ -199,6 +214,9 @@ def main():
                 phase['observedWall'] = time.time()
                 case['phases'].append(phase)
                 action = phase['phase']
+                if action == 'resources':
+                    live('quiescent-' + str(phase['count']))
+                    print('EGRESS_PROGRESS=' + json.dumps({'case': index, 'phase': 'quiescent', 'round': phase['count'], 'pid': case['pid'], 'generation': phase['generation'], 'threads': phase['threads'], 'handles': phase['handles'], 'liveCppAllocations': phase['liveCppAllocations'], 'liveHeapBytes': phase['liveHeapBytes'], 'mappedHeapBytes': phase['mappedHeapBytes']}), flush=True)
                 if action == 'outage-ready':
                     until(lambda: 'RECEIPT service=' in epoch['log'].read_text() and require_live(observers))
                     finish_peer()
@@ -311,6 +329,8 @@ def main():
             Path('/run', file).unlink(missing_ok=True)
         if classification_errors:
             raise ValueError('Unaccounted packets: ' + str(classification_errors))
+        if soak_seconds:
+            report['soakSeconds'] = soak_seconds
         validate(report)
         report['rejectedMutations'] = mutations(report)
         print('EGRESS_REPORT=' + json.dumps(report, separators=(',', ':')), flush=True)
