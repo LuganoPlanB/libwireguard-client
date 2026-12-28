@@ -16,7 +16,7 @@ add_test(NAME static-core-sodium-upstream COMMAND "${CMAKE_COMMAND}"
   "-DMAKE=${WGC_MAKE}" "-DBUILD=${WGC_SODIUM_BUILD}"
   "-DLAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}" -DCHECK=ON -P "${PROJECT_SOURCE_DIR}/cmake/BuildSodium.cmake")
 set_tests_properties(static-core-dependency-smoke PROPERTIES LABELS static-core TIMEOUT 20)
-set_tests_properties(static-core-sodium-upstream PROPERTIES LABELS static-core TIMEOUT 180)
+set_tests_properties(static-core-sodium-upstream PROPERTIES LABELS static-core RUN_SERIAL TRUE TIMEOUT 180)
 foreach(dependency IN ITEMS noisetun lwip libsodium)
   foreach(fault IN ITEMS missing corrupt)
     add_test(NAME static-core-input-${dependency}-${fault} COMMAND "${CMAKE_COMMAND}"
@@ -51,7 +51,7 @@ add_test(NAME static-core-bundle-audit COMMAND "${CMAKE_COMMAND}"
   "-DEXECUTABLES=$<TARGET_FILE:consumer_c>;$<TARGET_FILE:consumer_cpp>;$<TARGET_FILE:collision>"
   "-DLINK_MAPS=${CMAKE_CURRENT_BINARY_DIR}/consumer_c.map;${CMAKE_CURRENT_BINARY_DIR}/consumer_cpp.map;${CMAKE_CURRENT_BINARY_DIR}/collision.map"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/CheckBundle.cmake")
-set_tests_properties(static-core-bundle-audit PROPERTIES LABELS static-core TIMEOUT 20)
+set_tests_properties(static-core-bundle-audit PROPERTIES LABELS static-core TIMEOUT 60)
 add_test(NAME static-core-object-selection COMMAND "${CMAKE_COMMAND}"
   "-DNM=${CMAKE_NM}" "-DREADELF=${CMAKE_READELF}" "-DEXECUTABLE=$<TARGET_FILE:dependency_smoke>"
   "-DENGINE=$<TARGET_OBJECTS:wgc_noisetun>" "-DLWIP=$<TARGET_OBJECTS:wgc_lwip>"

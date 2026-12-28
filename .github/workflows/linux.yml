@@ -83,12 +83,12 @@ jobs:
           path: ${{ runner.temp }}/inputs
       - run: |
           sudo apt-get update
-          sudo apt-get install -y apparmor bubblewrap libssl-dev libsodium-dev ninja-build pkg-config
+          sudo apt-get install -y apparmor bubblewrap cmake libssl-dev libsodium-dev ninja-build pkg-config
       - name: Verify isolated SDK builds on Ubuntu
         run: |
           # Noble restricts unprivileged user namespaces. Grant only the
           # distro sandbox tool permission to create them on this runner.
-          probe=(/usr/bin/bwrap --unshare-net --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true)
+          probe=(/usr/bin/bwrap --unshare-net --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/cmake --version)
           if ! "${probe[@]}" && [[ $(sysctl -n kernel.apparmor_restrict_unprivileged_userns) == 1 ]]; then
             sudo apparmor_parser -r <<'PROFILE'
           abi <abi/4.0>,
