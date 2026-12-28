@@ -36,7 +36,9 @@ static int tun_write(void *context, uint8_t **bufs, const int *sizes, int count,
 static void cancel(void *context) {
     peer_context *peer = context;
     uint8_t byte = 0;
-    (void)write(peer->wake[1], &byte, 1);
+    ssize_t written;
+    do { written = write(peer->wake[1], &byte, 1); } while (written < 0 && errno == EINTR);
+    if (written != 1) _exit(1); /* A failed wake would hang the test peer. */
 }
 static void nothing(void *context) { (void)context; }
 static int mtu(void *context) { (void)context; return 1420; }
