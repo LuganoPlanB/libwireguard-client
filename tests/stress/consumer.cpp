@@ -79,8 +79,11 @@ int soak(example_profile& profile, unsigned seconds, std::string_view identity) 
             }
             require(request == response, "TCP integrity"); session.event("transfer", WGC_OK, number);
             stream.reset(); controls(session, profile, number);
-            // Settle owner retirement before measuring live quiescent resources.
-            std::this_thread::sleep_for(std::chrono::milliseconds(100)); resources(session, number);
+            // A final public reference can drop after the owner's detach pass.
+            // The active TCP timer schedules its next pass within 250ms. Use
+            // two fixed periods, proven by the retirement regression, before
+            // every unchanged exact resource gate. Never retry a bad sample.
+            std::this_thread::sleep_for(std::chrono::milliseconds(500)); resources(session, number);
         }
         const unsigned interval = seconds == 7200 ? 180 : 14;
         if (number && number % interval == 0 && number < seconds / 10) {

@@ -27,6 +27,14 @@ target_include_directories(stress_consumer PRIVATE "${PROJECT_SOURCE_DIR}/includ
 target_link_libraries(stress_consumer PRIVATE portable_network "${WGC_ARCHIVE_PATH}" Threads::Threads)
 add_dependencies(stress_consumer wireguard-client)
 wgc_configure_cpp_target(stress_consumer TEST)
+add_executable(stress_retirement retirement.cpp)
+target_include_directories(stress_retirement PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src"
+  "${PROJECT_SOURCE_DIR}/examples/portable-client" "${WGC_BUNDLE_DIR}"
+  "${PROJECT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include")
+target_link_libraries(stress_retirement PRIVATE "${WGC_ARCHIVE_PATH}" Threads::Threads)
+target_link_options(stress_retirement PRIVATE "LINKER:--wrap=poll" "LINKER:--wrap=wgc_private_udp_recv")
+add_dependencies(stress_retirement wireguard-client)
+wgc_configure_cpp_target(stress_retirement TEST)
 add_executable(stress_cycles cycles.cpp)
 target_include_directories(stress_cycles PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/examples/portable-client")
 target_link_libraries(stress_cycles PRIVATE portable_network "${WGC_ARCHIVE_PATH}" Threads::Threads)
@@ -41,6 +49,9 @@ add_dependencies(stress_close_send wireguard-client)
 wgc_configure_cpp_target(stress_close_send TEST)
 if(WGC_INTEROP_LAB_BINARY)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME resilience-resource-retirement COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/retirement.py"
+    --lab "${WGC_INTEROP_LAB_BINARY}" --consumer "$<TARGET_FILE:stress_retirement>" --work-directory "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(resilience-resource-retirement PROPERTIES LABELS resilience TIMEOUT 40 ENVIRONMENT PYTHONDONTWRITEBYTECODE=1)
   add_test(NAME resilience-resource-limits COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/native.py"
     --lab "${WGC_INTEROP_LAB_BINARY}" --consumer "$<TARGET_FILE:stress_limits>" --work-directory "${CMAKE_CURRENT_BINARY_DIR}" --expected-cycles 1 --expected-pending 32)
   set_tests_properties(resilience-resource-limits PROPERTIES LABELS resilience TIMEOUT 15 ENVIRONMENT PYTHONDONTWRITEBYTECODE=1)

@@ -55,11 +55,12 @@ production `wgc_config` offline in the embedding application, including keys,
 numeric bootstrap peer, static inner addresses and explicit routes. Full
 family coverage needs `0.0.0.0/0` or `::/0`; excluded destinations always fail.
 
-Stage the public header in `SDK/include` and the archive in `SDK/lib`, then:
+Install the SDK with `cmake --install BUILD --prefix SDK`, then use its exported
+package (see [sdk.md](sdk.md)):
 
 ```sh
 cmake -S examples/portable-client -B /absolute/scratch/client -G Ninja \
-  -DCMAKE_BUILD_TYPE=Debug -DWGC_SDK_ROOT=/absolute/SDK
+  -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=/absolute/SDK
 cmake --build /absolute/scratch/client --verbose
 ```
 

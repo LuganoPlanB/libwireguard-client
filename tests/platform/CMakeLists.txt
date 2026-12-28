@@ -45,7 +45,7 @@ wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/udp.cpp")
 wgc_register_files(COMMON "${WGC_ROOT}/include/wireguard_client.h")
 set(WGC_TEST_FILES values.cpp fake_runtime.cpp fake_contract.cpp shared_contract.cpp
   network_guard.cpp network_guard_test.cpp fake_control.hpp contract_cases.hpp network_guard.hpp
-  linux_runtime.cpp linux_shutdown.cpp)
+  linux_runtime.cpp linux_shutdown.cpp distribution_contract.cpp)
 foreach(file IN LISTS WGC_TEST_FILES)
   wgc_register_files(TEST "${CMAKE_CURRENT_LIST_DIR}/${file}")
 endforeach()
@@ -239,6 +239,27 @@ if(BUILD_TESTING)
   foreach(case IN ITEMS race deadline cycles)
     add_test(NAME linux-port-shutdown-${case} COMMAND linux_shutdown "${case}")
     set_tests_properties(linux-port-shutdown-${case} PROPERTIES LABELS linux-port TIMEOUT 30)
+  endforeach()
+
+  # Exactly the same compiled common test and policy objects bind separately
+  # to the fake and native runtime. No backend-dependent recompilation.
+  add_library(distribution_common OBJECT distribution_contract.cpp)
+  target_include_directories(distribution_common PRIVATE "${WGC_ROOT}/src")
+  wgc_configure_cpp_target(distribution_common TEST)
+  foreach(backend IN ITEMS fake linux)
+    add_executable(distribution_${backend} $<TARGET_OBJECTS:distribution_common>)
+    # All source registration/compile checks belong to distribution_common;
+    # these targets perform final linkage only.
+    set_target_properties(distribution_${backend} PROPERTIES LINKER_LANGUAGE CXX)
+    target_link_libraries(distribution_${backend} PRIVATE wgc_policy Threads::Threads)
+    if(backend STREQUAL "fake")
+      target_link_libraries(distribution_${backend} PRIVATE wgc_test_fake_runtime)
+    else()
+      target_link_libraries(distribution_${backend} PRIVATE wgc_linux_primitives)
+      wgc_require_production_backend(distribution_${backend})
+    endif()
+    add_test(NAME distribution-common-${backend} COMMAND distribution_${backend})
+    set_tests_properties(distribution-common-${backend} PROPERTIES LABELS "distribution;portability" TIMEOUT 10)
   endforeach()
 endif()
 

@@ -1,5 +1,10 @@
 # Locked dependency inputs
 
+The [2026-12-28 configuration review](advisories.md) refreshes the published
+advisory assessment below. It distinguishes affected upstream versions from
+disabled paths in this exact build. It does not change a pin, clear the external
+engine-audit gate, or establish production readiness.
+
 Reviewed 2026-12-26 for Linux x86_64 feasibility. `deps.lock` is the authoritative
 machine-readable source identity and build-intent record. These inputs are
 approved for local feasibility work; production readiness remains blocked by

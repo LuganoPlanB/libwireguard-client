@@ -10,6 +10,13 @@ cmake --build /absolute/scratch/debug --verbose -j4
 ctest --test-dir /absolute/scratch/debug --output-on-failure --no-tests=error
 ```
 
+This ordinary offline workflow does not require the independent lab. Peer lanes,
+including distribution, register only when `WGC_INTEROP_LAB_BINARY` is supplied.
+SDK qualification must configure that prebuilt pinned peer explicitly and run
+`ctest --test-dir BUILD --output-on-failure --no-tests=error -L distribution`
+as described in [docs/sdk.md](../docs/sdk.md). The no-tests error is mandatory:
+an absent lab must never count as a passing qualification gate.
+
 Repeat with a separate Release directory. Native Linux x86_64 GCC and Clang
 are supported for this build step. The archive gate runs before compiler
 detection. Every configure replaces only its owned private extracted/build/install
@@ -58,13 +65,13 @@ size limiter; no host route, MTU, firewall or resolver changes are required.
 All vendor compiler definitions/includes remain private. Linux primitives use
 the existing backend factory; every owned source/header is registered with the
 portability checks. The standalone `tests/platform` suite remains the full
-portable/runtime regression lane. Dependency objects are not yet a distributable
-SDK; the initial public types/error-name ABI is in `include/wireguard_client.h`.
+portable/runtime regression lane. `cmake --install` now stages the relocatable
+SDK described in `docs/sdk.md`, with the public ABI in `include/wireguard_client.h`.
 Lifecycle and numeric TCP dial/read/write/cancel/release exports are implemented.
 TCP write half-close is exported with stream I/O. Connected UDP exports preserve
 whole messages, including empty ones. Bounded resolver, hostname dial and
-borrowed original-name metadata operations are exported. Relocatable
-installation follows later.
+borrowed original-name metadata operations are exported. Installed metadata
+keeps C++20 private and exposes only the bundled archive and system threading.
 
 ## Static archive and namespace
 
