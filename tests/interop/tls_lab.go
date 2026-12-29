@@ -32,8 +32,7 @@ import (
 // Test-only trust material. Signers stay in memory; only public certificates
 // enter the harness's protected, disposable directory.
 func tlsFixtures(directory string) (tls.Certificate, tls.Certificate, error) {
-	st, err := os.Lstat(directory)
-	if err != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 {
+	if err := validateTLSDirectory(directory); err != nil {
 		return tls.Certificate{}, tls.Certificate{}, errors.New("protected TLS directory required")
 	}
 	now := time.Now()

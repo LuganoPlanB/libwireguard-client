@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -47,6 +48,7 @@ const echoPort = 7007
 type credentials struct {
 	Private string `json:"private_key"`
 	Peer    string `json:"peer_public_key"`
+	PSK     string `json:"preshared_key,omitempty"`
 }
 type readiness struct {
 	Implementation string `json:"implementation"`
@@ -56,30 +58,54 @@ type readiness struct {
 	DNS            string `json:"dns"`
 }
 
-func protectedRead(path string, value any) error {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return errors.New("protected input unavailable")
-	}
-	f := os.NewFile(uintptr(fd), path)
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Size() > 4096 {
-		return errors.New("input must be a regular file with mode 0600 or stricter")
-	}
-	owner, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errors.New("protected input must belong to the current user")
-	}
-	dec := json.NewDecoder(io.LimitReader(f, 4097))
+func decodeInput(reader io.Reader, value any) error {
+	dec := json.NewDecoder(io.LimitReader(reader, 4097))
 	dec.DisallowUnknownFields()
-	if err = dec.Decode(value); err != nil {
+	if err := dec.Decode(value); err != nil {
 		return errors.New("invalid protected input")
 	}
 	if dec.Decode(new(any)) != io.EOF {
 		return errors.New("trailing protected input")
 	}
 	return nil
+}
+
+// One bounded credential line precedes the lifetime control bytes on the same
+// anonymous pipe. The retained reader prevents JSON read-ahead losing stop/EOF.
+var privateInput = bufio.NewReaderSize(os.Stdin, 4097)
+
+func requirePipe(file *os.File) error {
+	st, err := file.Stat()
+	if err != nil || st.Mode()&os.ModeNamedPipe == 0 {
+		return errors.New("private anonymous pipe required")
+	}
+	return nil
+}
+
+func readPipeInput(reader *bufio.Reader, value any) error {
+	line, err := reader.ReadSlice('\n')
+	if err != nil || len(line) > 4096 {
+		return errors.New("invalid private pipe input")
+	}
+	return decodeInput(bytes.NewReader(line), value)
+}
+
+func generatePipe() error {
+	if err := requirePipe(os.Stdout); err != nil {
+		return err
+	}
+	a, ap, err := keypair()
+	if err != nil {
+		return errors.New("credential generation failed")
+	}
+	b, bp, err := keypair()
+	if err != nil {
+		return errors.New("credential generation failed")
+	}
+	return json.NewEncoder(os.Stdout).Encode(struct {
+		Server credentials `json:"server"`
+		Client credentials `json:"client"`
+	}{credentials{Private: a, Peer: bp}, credentials{Private: b, Peer: ap}})
 }
 func writeExclusive(path string, value any) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -114,15 +140,29 @@ func generate(dir string) error {
 	if err != nil {
 		return err
 	}
-	if err = writeExclusive(dir+"/server.json", credentials{a, bp}); err != nil {
+	if err = writeExclusive(dir+"/server.json", credentials{Private: a, Peer: bp}); err != nil {
 		return err
 	}
-	return writeExclusive(dir+"/client.json", credentials{b, ap})
+	return writeExclusive(dir+"/client.json", credentials{Private: b, Peer: ap})
 }
 func load(path string) (credentials, error) {
 	var c credentials
-	if err := protectedRead(path, &c); err != nil {
+	var err error
+	if path == "-" {
+		if err = requirePipe(os.Stdin); err == nil {
+			err = readPipeInput(privateInput, &c)
+		}
+	} else {
+		err = protectedRead(path, &c)
+	}
+	if err != nil {
 		return c, err
+	}
+	if c.PSK != "" {
+		b, err := hex.DecodeString(c.PSK)
+		if err != nil || len(b) != 32 {
+			return credentials{}, errors.New("invalid key encoding")
+		}
 	}
 	for _, key := range []string{c.Private, c.Peer} {
 		b, err := hex.DecodeString(key)
@@ -251,6 +291,9 @@ func setup(t tun.Device, c credentials, deviceOptions, peerOptions string) (*dev
 }
 func setupBind(t tun.Device, c credentials, deviceOptions, peerOptions string, bind conn.Bind) (*device.Device, error) {
 	d := device.NewDevice(t, bind, device.NewLogger(device.LogLevelSilent, ""))
+	if c.PSK != "" {
+		peerOptions += "preshared_key=" + c.PSK + "\n"
+	}
 	// Errors are deliberately sanitized: upstream diagnostics may include UAPI text.
 	if err := d.IpcSet("private_key=" + c.Private + "\n" + deviceOptions + "public_key=" + c.Peer + "\n" + peerOptions); err != nil {
 		d.Close()
@@ -406,7 +449,7 @@ func probeEndpoint(endpoint, allowed string) (netip.AddrPort, error) {
 	return ep, nil
 }
 
-func server(input, ready, advertise string, listenPort uint, tlsDirectory string, receipts bool) error {
+func server(input, ready, advertise string, listenPort uint, tlsDirectory string, receipts, controlStdin bool) error {
 	requestedPort, err := serverPort(advertise, listenPort)
 	if err != nil {
 		return err
@@ -447,6 +490,13 @@ func server(input, ready, advertise string, listenPort uint, tlsDirectory string
 		return err
 	}
 	defer l6.Close()
+	for _, address := range []string{tunnelIP, tunnelIP6} {
+		stall, err := listenStall(direct, address)
+		if err != nil {
+			return err
+		}
+		defer stall.Close()
+	}
 	rl, err := listenEcho(routed, routedIP)
 	if err != nil {
 		return err
@@ -499,6 +549,12 @@ func server(input, ready, advertise string, listenPort uint, tlsDirectory string
 	if port == "" || port == "0" {
 		return errors.New("no listening UDP endpoint")
 	}
+	// The netstack's queued EventUp can race explicit startup. At this pin a
+	// failed BindUpdate clears the requested port; a subsequent Up may succeed
+	// on an ephemeral port. Never publish that fallback for a fixed-port lab.
+	if requestedPort != 0 && strconv.Itoa(int(requestedPort)) != port {
+		return errors.New("listening port does not match request")
+	}
 	info := readiness{identity, "127.0.0.1:" + port, fmt.Sprintf("%s:%d", tunnelIP, echoPort), fmt.Sprintf("%s:%d", routedIP, echoPort), tunnelIP + ":53"}
 	if advertise != "" {
 		ep, _ := numericEndpoint(advertise) // validated before any resource acquisition
@@ -511,10 +567,18 @@ func server(input, ready, advertise string, listenPort uint, tlsDirectory string
 		return err
 	}
 	fmt.Println("READY implementation=" + identity)
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(stop)
-	<-stop
+	if controlStdin {
+		// EOF is deliberate parent-loss cleanup too; no Unix signal is needed.
+		_, err := privateInput.ReadByte()
+		if err != nil && err != io.EOF {
+			return errors.New("lifetime pipe failed")
+		}
+	} else {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+		defer signal.Stop(stop)
+		<-stop
+	}
 	fmt.Printf("STOP forwarded_packets=%d\n", r.forwarded.Load())
 	return nil
 }
@@ -549,7 +613,7 @@ func probe(input, ready, allowed string) error {
 		return err
 	}
 	var info readiness
-	if err = protectedRead(ready, &info); err != nil {
+	if err = readReadiness(ready, &info); err != nil {
 		return err
 	}
 	if info.Implementation != identity || info.Echo != tunnelIP+":7007" || info.RoutedEcho != routedIP+":7007" || info.DNS != tunnelIP+":53" {
@@ -620,8 +684,8 @@ func probe(input, ready, allowed string) error {
 	return nil
 }
 func main() {
-	mode := flag.String("mode", "", "generate, server, or probe")
-	input := flag.String("input", "", "protected input path (keys never arguments)")
+	mode := flag.String("mode", "", "generate, generate-pipe, server, or probe")
+	input := flag.String("input", "", "protected input path, or - for private pipe (keys never arguments)")
 	ready := flag.String("ready", "", "protected readiness path")
 	dir := flag.String("directory", "", "existing protected credentials directory")
 	advertise := flag.String("advertise-endpoint", "", "server-only explicit numeric advertised endpoint, including non-loopback")
@@ -629,17 +693,20 @@ func main() {
 	allowed := flag.String("allow-endpoint", "", "probe-only exact endpoint permission; required for non-loopback")
 	tlsDirectory := flag.String("tls-directory", "", "server-only protected local TLS public-fixture directory")
 	receipts := flag.Bool("egress-receipts", false, "server-only test outer send receipts and shutdown drain")
+	controlStdin := flag.Bool("control-stdin", false, "server lifetime follows private stdin; first byte or EOF stops")
 	flag.Parse()
 	var err error
-	if (*mode != "server" && (*advertise != "" || *listenPort != 0 || *tlsDirectory != "" || *receipts)) || (*mode != "probe" && *allowed != "") {
+	if (*mode != "server" && (*advertise != "" || *listenPort != 0 || *tlsDirectory != "" || *receipts || *controlStdin)) || (*mode != "probe" && *allowed != "") || (*controlStdin && *input != "-") {
 		fmt.Fprintln(os.Stderr, "FAIL: endpoint options do not match mode")
 		os.Exit(1)
 	}
 	switch *mode {
+	case "generate-pipe":
+		err = generatePipe()
 	case "generate":
 		err = generate(*dir)
 	case "server":
-		err = server(*input, *ready, *advertise, *listenPort, *tlsDirectory, *receipts)
+		err = server(*input, *ready, *advertise, *listenPort, *tlsDirectory, *receipts, *controlStdin)
 	case "probe":
 		err = probe(*input, *ready, *allowed)
 	default:

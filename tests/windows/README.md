@@ -1,5 +1,84 @@
 # Native Windows development environment probe
 
+## Complete SDK traffic against the independent peer
+
+```powershell
+pwsh.exe -NoLogo -NoProfile -NonInteractive -File .\tests\windows\interop-data.Tests.ps1 `
+  -WorkDirectory 'C:\owned scratch\data candidate' -InputDirectory 'C:\verified inputs' `
+  -GoProxyDirectory 'C:\verified Go proxy'
+```
+
+This builds the complete production archive and standalone public-header clients
+with MSVC in Debug (`/MTd`) and Release (`/MT`). The C17 and C++20 portable-client
+examples compile unchanged. A public-API-only C++ client adds the controlled
+traffic cases; it includes no private SDK or vendor header. Native Go drives
+the pinned independent peer and requires 57 named test identities in each
+configuration, including inline and worker engine modes, without skipped cases.
+The runner retains commands, source configuration, compile modes, archive and
+client hashes, peer binary hash and named results. Runtime tests bind evidence
+to the exact consumer bytes they execute.
+
+The matrix covers four inner/outer family combinations, IPv6-only profiles,
+minimum/aligned/maximum MTUs, 65,536 exact TCP bytes, FIN/EOF, empty and boundary
+UDP, oversize refusal, short-buffer consumption and wrong-source filtering.
+Peer TCP and UDP SHA256 receipts must match independently generated patterns.
+A local transparent UDP path measures actual encrypted lengths and drops frames
+above its finite outer IP budget. Fitting cases require the exact padding/MTU
+boundary and zero drops. Undersized IPv4 and IPv6 padding-edge paths require
+real drops and finite UDP/TCP timeouts, without ICMP or host route changes.
+
+Controlled DNS verifies A/AAAA, malformed/cyclic replies, truncation, short result
+storage, wrong-source injection, aliases, denied destinations and the original
+hostname retained for the application's TLS identity checks. Datagram controls
+cover loss, duplication, reordering and old-tuple late replies while TCP advances.
+A peer service that accepts without reading induces actual TCP backpressure.
+Interruption tests observe direction admission via `WGC_BUSY` before close and
+require both pending TCP and UDP operations to settle. C/C++ application controls
+reject wrong keys, absent resolvers and denied redirects.
+
+TLS stays in the application. This runner does not build the optional OpenSSL
+fixture; report its availability and coverage separately. The existing Linux
+OpenSSL fixture remains unchanged. These local native traffic checks do not
+replace independent application egress or resource qualification.
+
+## Independent reference peer lifetime
+
+```powershell
+pwsh.exe -NoLogo -NoProfile -NonInteractive -File .\tests\windows\interop-peer.Tests.ps1 `
+  -WorkDirectory 'C:\owned scratch\peer candidate' -GoProxyDirectory 'C:\verified Go proxy'
+```
+
+This native Go runner preserves `tests/interop/go.mod` and `go.sum`. It verifies
+the offline modules and builds the pinned wireguard-go/gVisor peer from current
+source. It needs no Python, driver, privileged setup or production SDK linkage.
+The Go executable has no MSVC Debug/Release selection; SDK configurations keep
+their separate gates. The retained binary hash must match the test-built peer.
+
+Provisioning uses anonymous pipes: `generate-pipe` writes the synthetic pair
+only to a captured pipe, and `-input -` reads one bounded JSON line from stdin.
+Windows refuses credential files rather than treating POSIX modes as ACLs.
+`-control-stdin` keeps that pipe open for server lifetime; a byte requests stop
+and EOF handles parent loss. Unix protected-file and signal-based operation
+remain available. Readiness contains public fixture endpoints only. TLS fixture
+signers stay in memory; the Windows directory check permits only a real directory
+for the emitted public certificates.
+
+The runner requires 23 named Go identities, including twelve subprocess cases:
+three good launches (ephemeral, fixed and explicitly advertised ports), matching
+PSK, wrong key, PSK mismatch, parent EOF, forced
+termination, silence, bind failure before readiness, malformed pipe input and
+broken provisioning. Good probes authenticate and exchange inner TCP and DNS.
+Every owned child has a deadline and kill/reap cleanup; normal exits must finish
+gracefully. IPv4 and IPv6 wildcard listener rebinding checks follow each reaped
+server, matching the reference peer's actual bind scope. The startup conflict
+fixture reserves that same wildcard scope without sending traffic; test datagrams
+still target loopback only.
+Diagnostics distinguish malformed credentials from missing readiness. Keys stay
+out of arguments, environment, files and retained logs. A fixed-port request must
+match the actual bound port even if automatic peer startup retries after a bind
+failure; an occupied requested port never publishes readiness. These peer-lifetime tests
+do not establish Windows SDK traffic or application egress qualification.
+
 ## Private COFF archive probe
 
 ```powershell

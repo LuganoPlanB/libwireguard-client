@@ -4,9 +4,39 @@
 package main
 
 import (
+	"bufio"
 	"encoding/binary"
+	"os"
+	"strings"
 	"testing"
 )
+
+func TestPrivatePipeRejectsRegularFile(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "not-a-pipe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if requirePipe(file) == nil {
+		t.Fatal("regular credential input/output accepted as a private pipe")
+	}
+}
+
+func TestPrivatePipeFraming(t *testing.T) {
+	reader := bufio.NewReaderSize(strings.NewReader("{\"private_key\":\"one\",\"peer_public_key\":\"two\"}\nstop\n"), 4097)
+	var c credentials
+	if readPipeInput(reader, &c) != nil || c.Private != "one" || c.Peer != "two" {
+		t.Fatal("private credential line not decoded")
+	}
+	if tail, _ := reader.ReadString('\n'); tail != "stop\n" {
+		t.Fatal("credential decode consumed lifetime control")
+	}
+	for _, text := range []string{"{}", "{} {}\n", "{\"unknown\":1}\n", strings.Repeat(" ", 4096) + "{}\n"} {
+		if readPipeInput(bufio.NewReaderSize(strings.NewReader(text), 4097), &c) == nil {
+			t.Fatal("invalid private input accepted")
+		}
+	}
+}
 
 func TestRouterForwarding(t *testing.T) {
 	packet := []byte{0x45, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 77, 0, 2, 198, 18, 0, 9}
