@@ -55,7 +55,8 @@ endforeach()
 wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/linux/runtime.cpp"
   "${WGC_ROOT}/src/platform/linux/native.hpp")
 wgc_register_files(BACKEND "${WGC_ROOT}/src/platform/windows/native.hpp"
-  "${WGC_ROOT}/src/platform/windows/runtime.cpp")
+  "${WGC_ROOT}/src/platform/windows/runtime.cpp"
+  "${WGC_ROOT}/src/platform/windows/udp.cpp")
 # Explicit registration; each header is the first and only project include.
 set(WGC_PRIVATE_INTERFACES types config policy packet engine owner tunnel runtime lwip_clock api_handles
   api_boundary api_operation config_backend)

@@ -513,6 +513,35 @@ at the peer. On send or receive failure, keep the descriptor until normal
 close. Check that subsequent bind calls make no network attempts, shutdown
 finishes within one second and descriptor counts return to baseline.
 
+## Private Windows outer UDP probe
+
+`src/platform/windows/udp.cpp` implements the same connected-UDP interface in
+the isolated native Windows probe. Each owner balances its own Winsock 2.2
+startup reference, owns a noninheritable pointer-sized socket and binds one
+immutable numeric IPv4 or IPv6 peer. IPv6 uses `IPV6_V6ONLY`; mapped and
+scope-dependent peers are rejected. There is no host resolver or alternate
+destination. Production target selection remains separate from this probe.
+
+The socket uses synchronous nonblocking I/O and a private manual-reset
+`WSAEventSelect` readiness event. Receive copies only complete matching frames
+from fixed owned staging. `WSAEMSGSIZE` is a consumed native-truncated frame;
+other socket errors, including `WSAEINVAL` and connected UDP ICMP errors, are
+failed calls. Cancellation is checked before native I/O and again before
+publication, and wins over complete readiness, which wins over timeout.
+Network event enumeration resets readiness without a check-to-wait gap, and
+each native wait recomputes from the original absolute monotonic deadline.
+There is no overlapped I/O, asynchronous buffer ownership or completion drain.
+The owner requires cancel/join before close, then closes the socket, readiness
+event and its Winsock reference. It leaves application sockets/references alone.
+
+Run `tests/windows/udp.Tests.ps1` on Yoga in both CRT configurations. Its
+normal and separately injected backends exercise send/receive limits,
+source filtering, native ICMP, failure translation, staged-copy cancellation,
+readiness races and gate cleanup. Reopen stress records real socket/event
+handle reuse, rejects queued old data after close and restores exact warmed
+handle/thread counts. These local transport checks establish neither complete
+Windows SDK operation nor an application egress guarantee.
+
 ## Bounded inner packet adapter
 
 `src/packets.*` and its narrow C17 `packets_bridge.*` implement the locked

@@ -1,5 +1,62 @@
 # Native Windows development environment probe
 
+## Connected outer UDP socket probe
+
+```powershell
+pwsh.exe -NoLogo -NoProfile -NonInteractive -File .\tests\windows\udp.Tests.ps1 `
+  -WorkDirectory 'C:\owned scratch\udp candidate'
+```
+
+The isolated UDP probe builds the private Winsock backend with the accepted
+runtime in Debug and Release. Twenty-five named cases cover numeric IPv4/IPv6 loopback
+peers, ephemeral ports, complete sends through 65,507 bytes, invalid endpoints
+and lengths, immutable peers, moves, repeated close/reopen and 250 handle-counted
+ownership cycles. A pre-existing application socket exchanges data after SDK
+cleanup. Each socket owner balances its own Winsock reference; it never shuts
+down an application-owned socket or adopts its startup reference.
+
+A separately compiled test library injects allocation, startup/version, socket,
+IPv6 option, nonblocking, bind/connect, local-port and send failures. It checks
+startup/cleanup and socket/close balance, noninheritance, absence of overlapped
+I/O, backpressure, short sends and interrupted sends. A test-only observation
+of the created socket verifies that Winsock filters a second loopback sender
+for both families, then accepts the configured sender. The ordinary backend
+has no injected entry points. Tests never use host DNS or non-loopback endpoints.
+
+Receive uses one noninheritable manual-reset readiness event with
+`WSAEventSelect`, synchronous nonblocking `recvfrom` and owned bounded staging.
+There is no overlapped request or completion buffer to drain. Complete messages
+win over expiry; sticky cancellation wins over both. Short caller buffers,
+empty frames and oversized/native-truncated frames consume the whole message
+and preserve caller bytes. Native socket/wait/clock failures remain failed
+calls, rather than consumed-frame results. A real closed loopback port exercises
+the connected UDP ICMP error. Close follows cancellation and joined operations.
+
+The controlled cases observe native wait entry before canceling, hold wait
+returns across 64 readiness/cancellation races, and cancel a frame after native
+receipt but before copying from staging. An injected exception with both actors
+held proves gate release and waiter/actor joins on failure. Expired-deadline
+readiness and 128 spurious wakes exercise precedence and bounded blocking.
+Five hundred cancel/join/close/reopen cycles leave a real old datagram queued
+before close, check that only new data arrives after reopen, record actual
+socket/event handle reuse, and require exact warmed handle/thread baselines.
+An independent application socket still exchanges after every cycle. All gates
+have two-second bounds; CTest also bounds every process. A protected-page case
+makes returned caller storage inaccessible while a late packet reaches the old
+socket and a new socket receives data after reopen.
+
+The control client uses the portable clock interface and a test-local native
+handle owner, keeping backend inline definitions solely in the consistently
+injected library. Its clock-failure regression verifies that a failure reaches
+the linked UDP receive, preserves caller output, and permits healthy timeout
+and real-data recovery. Peer, gate and fixture Win32 calls are not intercepted.
+
+The runner requires every named case without skips and retains source/binary
+hashes, exact commands, JUnit, tool environment and inspection logs. It checks
+x64 COFF, C++20, matching static CRT and imports restricted to KERNEL32 and
+WS2_32. These Windows system DLLs remain required with the static CRT. The
+production build still selects Linux; this probe does not qualify the SDK.
+
 ## Native runtime primitives
 
 ```powershell
