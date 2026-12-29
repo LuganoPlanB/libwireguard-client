@@ -44,10 +44,8 @@ jobs:
         env:
           NEXT: ${{ steps.semver.outputs.nextStrictNoPrefix }}
         run: |
-          if [[ -z "$NEXT" ]]; then
-            NEXT=$(git tag --list 'v*' --sort=-version:refname | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | head -1)
-          fi
-          echo "value=${NEXT:-0.1.0}" >> "$GITHUB_OUTPUT"
+          value=$(python3 ci/release.py version --next "$NEXT")
+          echo "value=$value" >> "$GITHUB_OUTPUT"
       - id: toolchain
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,6 +60,27 @@ jobs:
         with:
           name: inputs
           path: ${{ runner.temp }}/inputs
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.25.5'
+          cache: false
+      - name: Prepare pinned peer modules and exact source
+        env:
+          GOMODCACHE: ${{ runner.temp }}/pinned-gomod
+          GOTOOLCHAIN: local
+        run: |
+          (cd tests/interop && go mod download && go mod verify)
+          mkdir -p "$RUNNER_TEMP/windows-inputs"
+          cp -R "$GOMODCACHE/cache/download" "$RUNNER_TEMP/windows-inputs/go-proxy"
+          git archive --format=tar --output="$RUNNER_TEMP/windows-inputs/source.tar" HEAD
+          git ls-files > "$RUNNER_TEMP/windows-inputs/source-files.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/windows-inputs/candidate.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-inputs
+          path: ${{ runner.temp }}/windows-inputs
           if-no-files-found: error
           retention-days: 2
 
@@ -101,6 +120,8 @@ jobs:
       - run: bash ci/test.sh "$RUNNER_TEMP/checks"
         env:
           WGC_INPUT_DIR: ${{ runner.temp }}/inputs
+      - name: Check release refusal and recovery fixtures
+        run: python3 tests/ci/release.Tests.py
 
       - name: Show relocation setup diagnostics
         if: failure()
@@ -146,32 +167,116 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  windows:
+    name: Windows x64
+    needs: prepare
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.25.5'
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: inputs
+          path: ${{ runner.temp }}/inputs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-inputs
+          path: ${{ runner.temp }}/windows-inputs
+      - name: Run native contract, peer, traffic and relocated package checks
+        shell: pwsh
+        env:
+          WGC_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'Windows source'
+          $bundle = Join-Path $env:RUNNER_TEMP 'windows-inputs'
+          if ((Get-Content (Join-Path $bundle 'candidate.txt') -Raw).Trim() -cne $env:GITHUB_SHA) {
+            throw 'Source artifact candidate mismatch'
+          }
+          New-Item -ItemType Directory -Path $source | Out-Null
+          tar -xf (Join-Path $bundle 'source.tar') -C $source
+          if ($LASTEXITCODE -ne 0) { throw 'Source extraction failed' }
+          & (Join-Path $source 'ci/windows-checks.ps1') `
+            -WorkDirectory (Join-Path $env:RUNNER_TEMP 'windows-checks') `
+            -InputDirectory (Join-Path $env:RUNNER_TEMP 'inputs') `
+            -GoProxyDirectory (Join-Path $bundle 'go-proxy') `
+            -SourceManifest (Join-Path $bundle 'source-files.txt') `
+            -Candidate $env:GITHUB_SHA -Version $env:WGC_VERSION
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows
+          path: ${{ runner.temp }}/windows-checks/dist
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain Windows test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-evidence
+          path: |
+            ${{ runner.temp }}/windows-checks/*.json
+            ${{ runner.temp }}/windows-checks/**/*.log
+            ${{ runner.temp }}/windows-checks/**/checks.json
+            ${{ runner.temp }}/windows-checks/**/evidence.json
+            ${{ runner.temp }}/windows-checks/**/artifacts*.json
+            ${{ runner.temp }}/windows-checks/**/*.xml
+            ${{ runner.temp }}/windows-checks-relocated/**/*.json
+            ${{ runner.temp }}/windows-checks-relocated/**/*.log
+            ${{ runner.temp }}/windows-checks-relocated/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7
+
   gate:
     name: Linux gate
     if: always()
-    needs: [prepare, tests, static]
+    needs: [prepare, tests, static, windows]
     runs-on: ubuntu-24.04
     steps:
-      - run: test "$PREPARE/$TESTS/$STATIC" = success/success/success
+      - run: test "$PREPARE/$TESTS/$STATIC/$WINDOWS" = success/success/success/success
         env:
           PREPARE: ${{ needs.prepare.result }}
           TESTS: ${{ needs.tests.result }}
           STATIC: ${{ needs.static.result }}
+          WINDOWS: ${{ needs.windows.result }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          pattern: sdk-*
           path: ${{ runner.temp }}/artifacts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: inputs
+          path: ${{ runner.temp }}/artifacts/inputs
       - run: bash ci/package.sh "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/dist"
         env:
           WGC_VERSION: ${{ needs.prepare.outputs.version }}
           MUSL_VERSION: ${{ needs.prepare.outputs.musl }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows
+          path: ${{ runner.temp }}/dist
+      - name: Verify both archives against candidate source and version
+        env:
+          WGC_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 ci/release.py verify --candidate "$GITHUB_SHA" --version "$WGC_VERSION" \
+            --artifacts "$RUNNER_TEMP/dist" --output "$RUNNER_TEMP/dist/release.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux
           path: ${{ runner.temp }}/dist/*.tar.xz
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: ${{ runner.temp }}/dist
           if-no-files-found: error
           retention-days: 7
 
@@ -182,25 +287,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: linux
+          name: release
           path: ${{ runner.temp }}/dist
-      - name: Publish one experimental Linux archive
+      - name: Publish the matching experimental SDK pair
         env:
-          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ needs.prepare.outputs.version }}
+          WGC_VERSION: ${{ needs.prepare.outputs.version }}
+          GATE: ${{ needs.gate.result }}
         run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [[ "$head" != "$GITHUB_SHA" ]]; then
-            echo "A newer main commit superseded this run."
-            exit 0
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
-            exit 0
-          fi
-          gh release create "$TAG" "$RUNNER_TEMP"/dist/*.tar.xz --target "$GITHUB_SHA" \
-            --prerelease --generate-notes --title "Linux SDK $TAG" \
-            --notes "Experimental. See docs/release-audit.md and docs/dependencies.md before deployment."
+          python3 ci/release.py publish --candidate "$GITHUB_SHA" --version "$WGC_VERSION" \
+            --artifacts "$RUNNER_TEMP/dist" --manifest "$RUNNER_TEMP/dist/release.json" \
+            --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --gate "$GATE" \
+            --github-repository "$GITHUB_REPOSITORY" --execute

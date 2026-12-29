@@ -1,5 +1,55 @@
 # Native Windows development environment probe
 
+## CI entry point
+
+The `Windows x64` job in `.github/workflows/linux.yml` runs for pull requests,
+merge groups and main alongside the four Linux targets. The existing required
+`Linux gate` check now requires every Linux and Windows job to succeed. Failed,
+skipped and cancelled dependencies fail that gate. Builds inherit read-only
+repository permissions and use the explicit `windows-2025-vs2026` image: the
+locked sodium static project needs the installed VS 2026 v145 tools.
+
+`prepare` makes one version decision, verifies the locked dependency archives,
+and captures exact Git source plus `go.mod`/`go.sum`-verified peer modules.
+Windows extracts that source without `.git`, verifies the candidate identity,
+sets up the native developer environment, and uses fresh isolated scratch.
+Run the same entry point on an owned transferred tree with spaces in its path:
+
+```powershell
+pwsh.exe -NoLogo -NoProfile -NonInteractive -File .\ci\windows-checks.ps1 `
+  -WorkDirectory 'C:\owned scratch\checks' -InputDirectory 'C:\verified inputs' `
+  -GoProxyDirectory 'C:\verified Go proxy' -SourceManifest 'C:\owned scratch\source-files.txt' `
+  -Candidate '<full candidate Git SHA>' -Version '0.1.0'
+```
+
+The work directory must be beside the source tree. The manifest lists its
+tracked files plus explicitly reviewed pending deliverables, one relative path
+per line; inputs and Go modules are separate. The runner records source hashes,
+candidate and tool identity; runs native environment controls, 182 Debug/Release
+contract cases, 23 peer identities, 114 traffic identities, and the 86-case SDK
+packaging gate plus four relocated consumers/eight peer cases. Child failures
+and missing expected results stop before exposing a zip. The `windows` artifact
+contains the qualified Release zip and `windows.json` with candidate, version,
+length and hash. `windows-evidence` retains bounded command and result evidence.
+
+Hosted functional checks do not replace Yoga resource/stress measurements,
+application egress observations, or the separately reported ETW observer gate.
+Optional application TLS remains outside this Windows entry point. No Yoga
+login, provisioning profile or personal VPN data is used by the hosted job.
+Hosted run/artifact qualification remains pending until observed for a candidate.
+
+Local orchestration controls run without a Windows SDK:
+
+```sh
+pwsh -NoLogo -NoProfile -NonInteractive -File tests/windows/ci-checks.Tests.ps1
+python3 tests/windows/ci-workflow.Tests.py  # Python 3 + PyYAML
+actionlint .github/workflows/linux.yml
+```
+
+These fixtures check success and refusal paths plus all 256 aggregate job-result
+combinations. They establish orchestration behavior; native results require the
+Windows entry point above.
+
 ## Complete SDK traffic against the independent peer
 
 ```powershell
