@@ -50,6 +50,8 @@ wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/lwip_addres
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip/dual_stack.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip/mtu.cpp")
 wgc_register_files(BACKEND "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/native.hpp")
+wgc_register_files(BACKEND "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/native.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/runtime.cpp")
 foreach(header IN ITEMS types config policy packet engine owner tunnel runtime)
   wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/${header}.hpp")
 endforeach()
