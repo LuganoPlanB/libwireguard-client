@@ -10,13 +10,14 @@ name="libwireguard-client-$WGC_VERSION-linux"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 root="$stage/$name"
+candidate=$(git rev-parse --verify "${WGC_CANDIDATE:-HEAD}^{commit}")
 mkdir -p "$root/source/inputs" "$dist"
-git archive HEAD | tar -xf - -C "$root/source"
+git archive "$candidate" | tar -xf - -C "$root/source"
 cp "$root/source/"{README.md,AGENTS.md,LICENSE} "$root"
 cp -r "$root/source/docs" "$root/"
 cp "$artifacts/inputs/"*.tar* "$root/source/inputs/"
 cmake -DWGC_INPUT_DIR="$root/source/inputs" -P cmake/probes/VerifyInputs.cmake
-printf 'Source: %s\nDyne musl: %s\n' "$(git rev-parse HEAD)" "$MUSL_VERSION" > "$root/build.txt"
+printf 'Source: %s\nDyne musl: %s\n' "$candidate" "$MUSL_VERSION" > "$root/build.txt"
 for arch in x86_64 arm_64 arm_hf riscv_64; do
   tar -C "$root" -xf "$artifacts/sdk-$arch/$arch.tar" "$arch"
   (
