@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -59,6 +60,14 @@ func TestTLSFixturesVerify(t *testing.T) {
 
 func TestTLSFixturesRejectUnsafeDirectory(t *testing.T) {
 	dir := t.TempDir()
+	if runtime.GOOS == "windows" {
+		// Windows fixtures write public certificates only and reject files or
+		// absent directories; POSIX modes are not an ACL test.
+		dir = filepath.Join(dir, "regular-file")
+		if err := os.WriteFile(dir, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.Chmod(dir, 0755); err != nil {
 		t.Fatal(err)
 	}

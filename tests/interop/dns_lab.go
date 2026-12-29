@@ -53,7 +53,11 @@ func resolverFixture(q dnsmessage.Message, alternative bool) ([]byte, string, bo
 			r.Answers = []dnsmessage.Resource{answer4(question.Name, [4]byte{203, 0, 113, 8})}
 		}
 	case "two":
-		r.Answers = []dnsmessage.Resource{a, answer4(question.Name, [4]byte{10, 77, 0, 1})}
+		if question.Type == dnsmessage.TypeAAAA {
+			r.Answers = []dnsmessage.Resource{a, answer6(question.Name, [16]byte{0xfd, 0x77, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3})}
+		} else {
+			r.Answers = []dnsmessage.Resource{a, answer4(question.Name, [4]byte{10, 77, 0, 1})}
+		}
 	case "retry", "retrytimeout":
 		r.Answers = []dnsmessage.Resource{answer4(question.Name, [4]byte{10, 77, 0, 4})}
 		if kind == "retrytimeout" {
