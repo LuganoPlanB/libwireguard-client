@@ -1,7 +1,8 @@
 # libwireguard-client
 
 Tunnel an app's TCP, UDP and DNS traffic through one WireGuard peer on
-Linux. No root privileges, TUN device or host route changes are needed.
+Linux and experimental Windows x64. No root privileges, TUN device or host
+route changes are needed.
 
 Only calls through the SDK use the tunnel. Other sockets keep their
 usual routes. Denied destinations never fall back to the host network.
@@ -15,6 +16,10 @@ contains one archive with four [static musl SDKs](docs/sdk.md#linux-musl-archive
 examples, docs and source. Native tests run on x86_64 with glibc.
 
 ## Build the SDK
+
+For native MSVC x64 builds, static CRT requirements and Windows packaging,
+see [the Windows SDK guide](docs/sdk.md#windows-x64-sdk). Windows system DLLs
+remain required. Linux release downloads retain the layout below.
 
 Put the three archives from `deps.lock` in a separate directory.
 Build offline from the repository root.

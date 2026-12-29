@@ -243,6 +243,7 @@ if(BUILD_TESTING AND NOT WIN32)
 endif()
 if(WIN32)
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows/Client.cmake")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Install.cmake")
 endif()
 wgc_register_files(TEST
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/anchor.cpp"

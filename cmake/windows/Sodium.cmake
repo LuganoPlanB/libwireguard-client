@@ -38,14 +38,31 @@ function(wgc_windows_sodium)
   file(MAKE_DIRECTORY "${prefix}/include")
   # Use the pinned upstream project and property sheets unchanged. DebugLIB and
   # ReleaseLIB select SODIUM_STATIC and /MTd or /MT, including upstream dispatch.
+  set(package_arguments "")
+  set(sodium_build_command "${WGC_MSBUILD}")
+  if(WGC_SOURCE_MANIFEST)
+    # /FC would turn relative upstream source operands into absolute __FILE__
+    # assertion strings in runtime data. Control that before compilation; the
+    # package mapper must never rewrite runtime bytes to remove those paths.
+    set(package_targets "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/SodiumPackage.targets")
+    set(package_arguments "/p:ForceImportAfterCppTargets=${package_targets}" /nodeReuse:false)
+    # CVTRES records its temporary resource-object name in S_OBJNAME. Keep
+    # producer-tool scratch inside the mapped build root, for this child only.
+    set(tool_temp "${root}/tool-temp")
+    file(MAKE_DIRECTORY "${tool_temp}")
+    set(sodium_build_command "${CMAKE_COMMAND}" -E env "TEMP=${tool_temp}" "TMP=${tool_temp}" "${WGC_MSBUILD}")
+  endif()
   ExternalProject_Add(wgc_sodium_build
     PREFIX "${root}/sodium-project" SOURCE_DIR "${source}"
     DOWNLOAD_COMMAND "" UPDATE_COMMAND "" PATCH_COMMAND "" CONFIGURE_COMMAND ""
-    BUILD_COMMAND "${WGC_MSBUILD}" "${source}/builds/msvc/vs2026/libsodium/libsodium.vcxproj"
+    BUILD_COMMAND ${sodium_build_command} "${source}/builds/msvc/vs2026/libsodium/libsodium.vcxproj"
       /nologo /m /t:Build "/p:Configuration=${CMAKE_BUILD_TYPE}LIB" /p:Platform=x64
-      "/p:OutDir=${prefix}/lib/" "/p:IntDir=${root}/sodium-objects/" /p:TargetName=libsodium
+      "/p:OutDir=${prefix}/lib/" "/p:IntDir=${root}/sodium-objects/" /p:TargetName=libsodium ${package_arguments}
     INSTALL_COMMAND "${CMAKE_COMMAND}" -E copy_directory "${source}/src/libsodium/include" "${prefix}/include"
     BUILD_BYPRODUCTS "${prefix}/lib/libsodium.lib")
+  if(WGC_SOURCE_MANIFEST)
+    ExternalProject_Add_StepDependencies(wgc_sodium_build build "${package_targets}")
+  endif()
   add_library(wgc_sodium STATIC IMPORTED GLOBAL)
   set_target_properties(wgc_sodium PROPERTIES IMPORTED_LOCATION "${prefix}/lib/libsodium.lib"
     INTERFACE_INCLUDE_DIRECTORIES "${prefix}/include"

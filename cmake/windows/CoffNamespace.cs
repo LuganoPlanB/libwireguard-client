@@ -240,6 +240,16 @@ public static class WgcCoffNamespace
     {
         return ReadInputs(inputs).Sum(m => m.Object.Symbols.Count(s => s.Definition && s.Name == name));
     }
+    // Packaging copies reuse the validated reader; producer inputs stay intact.
+    public static string[] ExtractInputs(string[] inputs, string directory)
+    {
+        Directory.CreateDirectory(directory);
+        return ReadInputs(inputs).Select(m => {
+            string path = Path.Combine(directory, m.Output);
+            File.WriteAllBytes(path, m.Object.Bytes);
+            return path;
+        }).ToArray();
+    }
     public static string[] DefinitionNames(string[] inputs)
     {
         return ReadInputs(inputs).SelectMany(m => m.Object.Symbols).Where(s => s.Definition)

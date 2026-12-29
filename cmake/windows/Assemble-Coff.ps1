@@ -22,11 +22,14 @@ if($Action -eq 'Build') {
     $response="$Library.objects.rsp"
     $lines=@($objects|ForEach-Object {
         if($_ -match '["\r\n]'){throw 'WGC_COFF: unsupported response-file path'}
-        '"'+[IO.Path]::GetFullPath($_)+'"'
+        '"'+[IO.Path]::GetRelativePath([IO.Path]::GetFullPath($NamespaceDirectory),[IO.Path]::GetFullPath($_))+'"'
     })
     [IO.File]::WriteAllLines($response,$lines,[Text.UTF8Encoding]::new($false))
-    & $Librarian /nologo /machine:x64 "/out:$Library" "@$response"
-    if($LASTEXITCODE -ne 0){throw "WGC_COFF: librarian failed ($LASTEXITCODE)"}
+    Push-Location -LiteralPath $NamespaceDirectory
+    try {
+        & $Librarian /nologo /machine:x64 "/out:$Library" "@$response"
+        if($LASTEXITCODE -ne 0){throw "WGC_COFF: librarian failed ($LASTEXITCODE)"}
+    } finally {Pop-Location}
 }
 $inventory=[WgcCoffNamespace]::AuditFlat($Library,$objects)
 $inventory | ConvertTo-Json -Depth 4 | Set-Content "$Library.inventory.json"

@@ -10,6 +10,10 @@ headers and test fixtures.
 - Native tests cover Linux x86_64 with glibc. For a static Linux app, match
   the [musl SDK](docs/sdk.md#linux-musl-archive) to the target ABI. Read the
   [release assessment](docs/release-audit.md) before proposing a deployment.
+- The experimental Windows x64 SDK uses native MSVC and a separate prefix for
+  Release `/MT` and Debug `/MTd`. Set `CMAKE_MSVC_RUNTIME_LIBRARY` before
+  creating consumer targets. See the [Windows SDK guide](docs/sdk.md#windows-x64-sdk)
+  for required system libraries and DLLs. It needs no driver or elevation.
 - One process can open one tunnel to one provisioned peer. Share it across
   outbound TCP streams and connected UDP flows. There is no system VPN
   interface or socket descriptor to hand to an existing network stack.

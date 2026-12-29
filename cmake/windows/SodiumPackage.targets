@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Package builds only. Keep upstream source, assertions, optimization,
+       debug information, static CRT and dispatch settings unchanged. -->
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <UseFullPaths>false</UseFullPaths>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <Target Name="WgcPackageRelativeSourcePaths" BeforeTargets="ClCompile">
+    <Error Condition="'%(ClCompile.UseFullPaths)' != 'false'"
+           Text="WGC_SODIUM_PACKAGE: relative source diagnostics required" />
+    <Message Importance="high" Text="WGC_SODIUM_PACKAGE: UseFullPaths=false; assertions and CRT preserved" />
+  </Target>
+</Project>
