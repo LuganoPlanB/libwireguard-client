@@ -1,5 +1,45 @@
 # Native Windows development environment probe
 
+## Native runtime primitives
+
+```powershell
+pwsh.exe -NoLogo -NoProfile -NonInteractive -File .\tests\windows\runtime.Tests.ps1 `
+  -WorkDirectory 'C:\owned scratch\runtime candidate'
+```
+
+The isolated runtime probe builds the private Windows clocks, threads and mutexes
+in Debug and Release. Twenty-seven named cases check Unix FILETIME conversion (including
+pre-epoch normalization), overflow-safe QPC conversion, finite upward-rounded wait
+intervals, delayed scheduling, shared monotonic epoch, worker exception containment,
+self-join rejection, move/RAII ownership, mutex contention and 500 teardown cycles
+with an exact warmed process-handle baseline. Four cases inject allocation,
+clock, event and thread creation/join faults through a separately compiled test object;
+the ordinary backend has no test hook. The self-join gate has a bounded worker
+wait and releases/joins on failure. CTest bounds every case.
+
+Events use a coalescing atomic pending bit and an auto-reset native wake.
+Cancellation owns a persistent manual-reset event; its atomic request flag wins
+over readiness and deadline expiry. The kernel retains wakes across registration,
+and each bounded native wait recomputes from the original absolute deadline.
+The five portable non-UDP contract cases run unchanged against the normal backend.
+
+Controlled tests observe entry to native wait, then exercise signal publication,
+cancellation during wait and cancellation of eight simultaneous event waiters.
+Sixty-four races hold the native wait return until both gated signal/cancel actors
+settle, require cancellation and retain the signal for a fresh token. An injected
+exception while both actors are held checks release/join cleanup. Other cases hide
+128 synthetic spurious wakes, prove the following idle wait blocks, and coalesce
+2000 signals. One thousand cancellation/join/destroy cycles require exact warmed
+handle and process-thread baselines after each cycle. Logs retain measured latency,
+deadline lateness and zero held/in-flight operations. Gates have two-second bounds,
+cleanup releases gates and cancels before joining, and CTest bounds every process.
+Only the separate test library and clients intercept native calls.
+
+The runner requires all twenty-seven identities in each configuration and retains source
+and binary hashes, compile commands, JUnit, tool environment and dumpbin evidence
+for x64 COFF, matching static CRT and base Windows imports. UDP behavior is separate
+work. Production selection still requires Linux.
+
 This isolated probe checks prerequisites; it does not build or qualify the SDK.
 Production target selection still requires a supported Linux target.
 
