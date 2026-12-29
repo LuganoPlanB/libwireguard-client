@@ -1,5 +1,42 @@
 # Native Windows development environment probe
 
+## Private COFF archive probe
+
+```powershell
+pwsh.exe -NoLogo -NoProfile -NonInteractive -File .\tests\windows\coff.Tests.ps1 `
+  -WorkDirectory 'C:\owned scratch\coff candidate' -InputDirectory 'C:\verified inputs'
+```
+
+This isolated Debug/Release probe uses the locked dependencies and native MSVC
+librarian. It maps vendor definitions and matching first-party references after
+compilation, using PowerShell's bundled C# compiler. Vendor and CRT headers stay
+unchanged. The transformation appends COFF string-table names and changes only
+symbol-name fields and the string-table length. Symbol indices, relocations,
+section contents, COMDAT auxiliaries, CRT imports and security metadata retain
+their original bytes. Ordinary x64 COFF and the verified bigobj format are
+supported; import objects, LTCG and unhandled symbol-bearing directives fail.
+The exact MSVC `__isa_available_default` zero selectany fallback and its exact
+`/alternatename` token remain shared compiler metadata; lookalikes fail.
+
+The flat `.lib` contains individually named vendor and consumer objects, with
+every member audited against its source bytes. Its target declares `ws2_32`,
+`synchronization`, `advapi32` and `uuid`; the static CRT still imports Windows
+system DLLs. C17 and C++20 consumers link the bundle with an application archive
+that deliberately defines `wg_init`, `lwip_init`, `sodium_init` and `sys_now`,
+in both archive orders. Both inline and worker modes run the accepted memory
+callback/teardown fixture, raw-stack layout, buffer and timer checks.
+
+Thirteen named CTests run twice per configuration. Native link controls require
+ordinary linking/running to succeed, then require missing-member, unisolated
+vendor collision and mixed-CRT links to fail for their expected causes. Format
+and inspection controls reject duplicate/nested/mutated members, wrong machines,
+CRT mismatches, mapping leaks, unexpected DLLs and host socket/resolver helpers.
+Each repeated control run retains fresh scratch. The runner captures member,
+symbol, directive, import and link-map evidence with object/library/client
+hashes; ordinal Winsock imports require a hash-bound native System32 export
+observation. This qualifies the isolated link contract; full SDK operation and
+application egress remain separate gates.
+
 ## Connected outer UDP socket probe
 
 ```powershell
