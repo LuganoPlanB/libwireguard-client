@@ -39,16 +39,33 @@ target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_lwip_clock)
 set(consumers "${CMAKE_CURRENT_BINARY_DIR}/client-consumers.json")
 file(GENERATE OUTPUT "${consumers}" CONTENT "[\"$<TARGET_FILE:${WGC_CLIENT_TARGET}>\"]\n")
 set(library "${CMAKE_CURRENT_BINARY_DIR}/wireguard-client.lib")
+set(package_arguments "")
+set(package_dependencies "")
+if(WGC_SOURCE_MANIFEST)
+  # A distribution uses path-sanitized copies of producer objects. Compiler
+  # flags, producer libraries and the existing archive audits stay unchanged.
+  set(package_roots "[]")
+  set(index 0)
+  foreach(path IN ITEMS "${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}" "${WGC_INPUT_DIR}")
+    file(TO_CMAKE_PATH "${path}" path)
+    string(JSON package_roots SET "${package_roots}" ${index} "\"${path}\"")
+    math(EXPR index "${index}+1")
+  endforeach()
+  set(package_file "${CMAKE_CURRENT_BINARY_DIR}/client-package-roots.json")
+  file(GENERATE OUTPUT "${package_file}" CONTENT "${package_roots}\n")
+  set(package_arguments -PackageRootsFile "${package_file}")
+  set(package_dependencies "${package_file}" "${CMAKE_CURRENT_LIST_DIR}/CoffPackage.cs")
+endif()
 add_custom_command(OUTPUT "${library}" "${library}.inventory.json"
   COMMAND "${WGC_CLIENT_POWERSHELL}" -NoLogo -NoProfile -NonInteractive
     -File "${CMAKE_CURRENT_LIST_DIR}/Build-Client.ps1"
-    -VendorsFile "${vendors}" -ConsumersFile "${consumers}" -Library "${library}" -Librarian "${CMAKE_AR}"
+    -VendorsFile "${vendors}" -ConsumersFile "${consumers}" -Library "${library}" -Librarian "${CMAKE_AR}" ${package_arguments}
   COMMAND "${CMAKE_COMMAND}" -DWGC_COFF=ON "-DNM=${WGC_DUMPBIN}" "-DAR=${CMAKE_AR}"
     "-DARCHIVE=${library}" -P "${PROJECT_SOURCE_DIR}/cmake/checks/CheckProductionArchive.cmake"
   DEPENDS ${WGC_CLIENT_TARGET} wgc_windows_engine wgc_windows_lwip wgc_lwip_clock wgc_sodium_build
     "$<TARGET_FILE:${WGC_CLIENT_TARGET}>" "$<TARGET_FILE:wgc_windows_engine>"
     "$<TARGET_FILE:wgc_windows_lwip>" "${WGC_SODIUM_LIBRARY}" $<TARGET_OBJECTS:wgc_lwip_clock>
-    "${vendors}" "${consumers}" "${CMAKE_CURRENT_LIST_DIR}/Build-Client.ps1"
+    "${vendors}" "${consumers}" "${CMAKE_CURRENT_LIST_DIR}/Build-Client.ps1" ${package_dependencies}
     "${CMAKE_CURRENT_LIST_DIR}/CoffNamespace.cs" "${CMAKE_CURRENT_LIST_DIR}/Namespace-Coff.ps1"
     "${CMAKE_CURRENT_LIST_DIR}/Assemble-Coff.ps1" "${PROJECT_SOURCE_DIR}/cmake/checks/CheckProductionArchive.cmake"
   VERBATIM)

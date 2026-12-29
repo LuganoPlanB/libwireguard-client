@@ -17,7 +17,43 @@ $work=Join-Path $BuildDirectory ('link-controls/run-'+[Guid]::NewGuid().ToString
 $null=New-Item -ItemType Directory -Path $work -Force
 $bundle=Join-Path $BuildDirectory 'wgc_coff_bundle.lib'
 $inputs=Get-Content (Join-Path $BuildDirectory 'wgc_coff_bundle.inputs.json') -Raw | ConvertFrom-Json
-$objects=@(Get-Content "$bundle.objects.rsp" | ForEach-Object {$_.Trim('"')})
+function Read-NamespaceObjects([string]$Response,[string]$NamespaceDirectory) {
+    $namespace=[IO.Path]::GetFullPath($NamespaceDirectory).TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
+    if(-not (Test-Path -LiteralPath $namespace -PathType Container) -or
+        ((Get-Item -LiteralPath $namespace -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'COFF control requires the actual namespace directory'
+    }
+    $paths=[Collections.Generic.List[string]]::new()
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach($line in Get-Content -LiteralPath $Response) {
+        if($line -notmatch '^"([^"\r\n]+)"$'){throw 'Invalid namespace response entry'}
+        $relative=$Matches[1].Replace('\','/')
+        if([IO.Path]::IsPathRooted($relative) -or $relative -match '[:]|(^|/)\.\.?(/|$)' -or
+            -not $relative.EndsWith('.obj',[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Response entry must name a relative namespace object'
+        }
+        $relative=$relative.Replace('/',[IO.Path]::DirectorySeparatorChar)
+        $path=[IO.Path]::GetFullPath((Join-Path $namespace $relative))
+        if(-not $path.StartsWith($namespace+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-Path -LiteralPath $path -PathType Leaf) -or -not $seen.Add($path)) {
+            throw 'Missing, duplicate or out-of-namespace response object'
+        }
+        $component=$path
+        while($component -ine $namespace) {
+            if((Get-Item -LiteralPath $component -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Response object or parent directory is a link'
+            }
+            $component=[IO.Path]::GetDirectoryName($component)
+        }
+        $paths.Add($path)
+    }
+    if($paths.Count -eq 0){throw 'Empty namespace response'}
+    return $paths.ToArray()
+}
+# Assemble-Coff invokes the librarian from this namespace and writes relative
+# entries. Resolve them here before reading symbols or constructing a candidate;
+# never reinterpret them against the negative test's working directory.
+$objects=@(Read-NamespaceObjects "$bundle.objects.rsp" (Join-Path $BuildDirectory 'namespace'))
 $checks=[Collections.Generic.List[object]]::new()
 $passed=0;$failed=0
 function Invoke-Native([string] $Label,[string] $Program,[string[]] $Arguments) {

@@ -4,6 +4,14 @@ Native tests run on Linux x86_64. See the [musl builds](sdk.md#linux-musl-archiv
 [the public API](api.md). To add a platform, start with the
 [runtime contract](#portable-runtime-contract) and [platform tests](#local-interface-runtime-and-boundary-checks).
 
+The experimental Windows x64 backend is built and tested natively with MSVC.
+Its SDK uses static CRT and a flattened COFF archive; Windows system DLLs
+remain necessary. See [installation and linkage](sdk.md#windows-x64-sdk).
+Keep Debug and Release prefixes separate. Native runtime, UDP, lifecycle,
+independent-peer, resource and observer tests cover their recorded candidates;
+relocated-consumer qualification remains a separate packaging gate. The audit
+and dependency release blockers still apply.
+
 Keep OS calls in the backend and upstream C types in private adapters.
 The common C++20 code decides which addresses a flow may reach. A new
 backend must enforce the same policy and offer no direct network path.
@@ -135,7 +143,7 @@ exclusion blocks in `docs/dependencies.md`.
 
 | Future system | Port strategy and required evidence |
 | --- | --- |
-| Windows | Winsock and native synchronization backend; separately adapt vendor workers and endpoint representation. Native cancellation, leak and independent-peer tests before support. |
+| Windows x64 | Experimental native MSVC backend, static CRT and private vendor workers/endpoint adaptation. Preserve native cancellation, resource, independent-peer and egress gates for each candidate; see the Windows SDK guide. |
 | macOS / iOS | Possible shared POSIX backend; separate Apple lifecycle, suspend/resume and packaging tests, plus native peer and leak evidence for each target. |
 | Android | NDK build and optional JNI wrapper outside the core; permissions and lifecycle tests, native peer/leak evidence and ARM64 qualification. |
 

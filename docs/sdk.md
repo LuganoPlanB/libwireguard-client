@@ -1,4 +1,4 @@
-# Link the Linux SDK
+# Link the SDK
 
 Use a separate install prefix for each ABI and build configuration. You can
 move the whole directory, even to a path with spaces. Set `SDK` to that path.
@@ -99,7 +99,122 @@ those flags to the caller.
 | Linux x86_64, GCC 14.2.0, glibc 2.41 | Prior native Debug/Release suites; relocated SDK lane required for each candidate |
 | Linux x86_64, Clang 19.1.7, glibc 2.41 | Prior native diagnostics and sanitizer lanes; relocated SDK lane required for each candidate |
 | Linux musl, four targets above | Cross-build, machine type and static linkage checks only |
-| Windows, Apple, Android or another ABI | Unsupported; native port and peer/egress qualification required |
+| Windows x64, native MSVC | Experimental; see the Windows SDK section and candidate-specific native evidence |
+| Apple, Android or another ABI | Unsupported; native port and peer/egress qualification required |
+
+## Windows x64 SDK
+
+Use the native x64 Visual Studio developer environment, PowerShell 7, CMake
+and Ninja. Run `pwsh -NoProfile -File ci/windows.ps1` to check the toolchain.
+The production target uses C17 and private C++20 with static CRT: Release
+`/MT`, Debug `/MTd`. Install each configuration into its own empty prefix.
+The flattened `lib/wireguard-client.lib` contains the pinned engine, lwIP and
+libsodium. No separate vendor library, header or runtime is needed by an app.
+
+Link with `ws2_32.lib synchronization.lib advapi32.lib uuid.lib`. Static CRT
+does not make the executable independent of Windows: system imports include
+`KERNEL32.dll`, `WS2_32.dll`, `ADVAPI32.dll` and Windows API-set forwarding DLLs
+selected by the SDK/toolset. Inspect the final executable's imports on the
+target system. The SDK needs no Wintun, driver, service, route change or elevation.
+Do not mix `/MD`, `/MDd`, Debug and Release objects with this archive.
+
+Set the runtime before creating targets, and enable C and CXX:
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+cmake_policy(SET CMP0091 NEW)
+project(my_client LANGUAGES C CXX)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+find_package(WireGuardClient 0.1 CONFIG REQUIRED)
+add_executable(my_client main.c)
+set_target_properties(my_client PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES
+  C_EXTENSIONS OFF LINKER_LANGUAGE CXX)
+target_link_libraries(my_client PRIVATE WireGuardClient::Client)
+```
+
+Configure with Ninja, `-DCMAKE_BUILD_TYPE=Release` and
+`-DCMAKE_PREFIX_PATH="C:/path with spaces/SDK Release"`. Use the matching Debug
+prefix with `-DCMAKE_BUILD_TYPE=Debug`. The package rejects an incompatible
+runtime or configuration. C++20 consumers can set their own language standard.
+For an explicit Release C17 link in the developer shell:
+
+```text
+cl /nologo /std:c17 /MT /I"C:\SDK\include" /c main.c /Fomain.obj
+cl /nologo /MT main.obj "C:\SDK\lib\wireguard-client.lib" ws2_32.lib synchronization.lib advapi32.lib uuid.lib /Fe:my_client.exe
+```
+
+Use `/std:c++20` for a C++ consumer; use `/MTd` for Debug throughout. The
+package guard cannot police an explicit link or later target flag overrides.
+
+To prepare redistribution, create an LF-separated source inventory from
+`git ls-files`, adding each reviewed new source path before the milestone
+commit. Transfer only those files and the three verified `deps.lock` archives
+to the native test host. Pass `-DWGC_SOURCE_MANIFEST=C:/scratch/source-files.txt`
+when configuring the producer. Build, then `cmake --install` into a new prefix.
+Without that option a developer install omits matching source and is incomplete
+for redistribution. `tests/windows/sdk.Tests.ps1` requires the inventory,
+builds/installs both configurations, validates checksums, dependency notices,
+source bytes and CRT directives, runs rejection controls and creates the Release
+zip in its owned work directory. Its `package.json` records zip size and SHA-256.
+Pass `-Version 0.1.0` to that runner (or set `WGC_VERSION` in its process) to
+select the release version without a `v` prefix. The runner passes that value
+as `-DWGC_VERSION` to both producer configurations and checks the installed
+build info, SBOM and CMake version against it. Direct producer builds must also
+pass `-DWGC_VERSION=...`; setting the environment alone does not override the
+CMake cache. The existing `ci/package.sh` assembles Linux artifacts only.
+The separate relocated-client lane must qualify the resulting zip before use.
+
+Run the Windows relocation lane from an owned transferred source tree without
+`.git`, with a new sibling work directory:
+
+```text
+pwsh -NoLogo -NoProfile -File tests/windows/sdk-relocated.Tests.ps1 -WorkDirectory C:\scratch\consumer-work -InputDirectory C:\scratch\inputs -SourceManifest C:\scratch\source-files.txt -GoProxyDirectory C:\scratch\proxy -Version 0.1.9
+```
+
+The runner first repeats the SDK installation/package gate, extracts its Release
+zip to a path containing spaces, and copies the installed C17 and C++20 public
+examples into an independent source directory. It temporarily renames the owned
+producer source and build directories, verifies their original paths are absent
+in CMake and the peer test, and restores them on exit. This is a controlled
+missing-path test. Keep unrelated work out of those transferred directories.
+It builds both examples through `WireGuardClient::Client` and explicit MSVC
+compile/link commands, checks PE imports and static-library origins in linker
+maps, and requires independent TCP/UDP byte/hash receipts for all four binaries
+in inline and worker modes. Missing-library and mixed-CRT controls must fail.
+Go is needed only for the local reference peer; its module proxy must contain
+the pinned `source/tests/interop/go.mod`/`go.sum` inputs. The lane uses that file
+proxy offline, verifies modules and exchanges synthetic provisioning over private
+pipes. It does not install Go or add a runtime dependency to the SDK.
+
+For distribution builds, a first-party MSBuild import disables sodium's `/FC`
+full-path diagnostics so its relative source operands remain relative in
+assertion filenames. It preserves assertions, debug information, CRT,
+optimization and upstream source. Sodium's producer tools receive process-scoped
+`TEMP` and `TMP` directories under the mapped build root, including CVTRES
+resource-object scratch; MSBuild node reuse is disabled for this package build.
+The host environment is unchanged. The raw path gate rejects producer references
+in runtime code or data; package processing never rewrites those bytes.
+
+Package assembly copies the producer objects and maps
+only directory prefixes in recognized CodeView path fields to equal-width
+virtual roots (`W:\` followed by underscores). The original compiled archives
+stay intact. A byte audit requires all other bytes, including executable code,
+data, relocations and symbols, to remain identical. Namespace isolation and
+flat-archive checks then run on those copies; the librarian receives relative
+member paths. Unknown producer references fail the build. Both installed
+configurations are scanned for raw ASCII/UTF-16 producer paths, with an additional
+user-profile and system-temp path check independent of the configured roots. This preserves
+Debug CRT and checks, but the SDK does not provide usable producer PDB paths or
+a standalone source-debugging package. Keep the original build and its PDBs
+for local debugging; do not rely on the packaged virtual paths for that purpose.
+
+The zip contains `include/`, `lib/`, `share/wireguard-client/` and `source/`.
+The latter contains matching first-party source and `inputs/` with the locked
+upstream archives. Under `share/wireguard-client`, keep all notices, GPL license,
+patch recipes, lock, SBOM, docs, examples, build info and `SHA256SUMS` together.
+Verify every manifest entry after extraction, including paths containing spaces.
+Checksums detect byte changes and do not authenticate the publisher. Existing
+[release restrictions](dependencies.md) still block production release.
 
 ## Test a relocated SDK
 
