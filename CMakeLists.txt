@@ -7,6 +7,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/cmake/probes/VerifyInputs.cmake")
 wgc_verify_inputs("${WGC_INPUT_DIR}")
 set(WGC_VERSION "0.1.0" CACHE STRING "SDK version without the tag prefix")
 project(WireGuardClient VERSION ${WGC_VERSION} LANGUAGES C CXX)
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/SourcePaths.cmake")
 include(CTest)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Portability.cmake")
@@ -39,10 +42,17 @@ wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/api_boundary
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/config.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/config_backend.hpp")
 
-wgc_platform_objects(wgc_linux "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/runtime.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/udp.cpp")
-target_include_directories(wgc_linux PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(wgc_linux PRIVATE Threads::Threads)
+set(WGC_BACKEND_TARGET wgc_linux)
+if(WIN32)
+  set(WGC_BACKEND_TARGET wgc_platform)
+endif()
+wgc_platform_objects(${WGC_BACKEND_TARGET} "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/${WGC_SELECTED_BACKEND}/runtime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/${WGC_SELECTED_BACKEND}/udp.cpp")
+target_include_directories(${WGC_BACKEND_TARGET} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(${WGC_BACKEND_TARGET} PRIVATE Threads::Threads)
+if(WIN32)
+  target_compile_definitions(${WGC_BACKEND_TARGET} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0602)
+endif()
 wgc_vendor_adapter_objects(wgc_lwip_clock "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/lwip_clock.cpp")
 target_include_directories(wgc_lwip_clock PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/lwip_clock.hpp")
@@ -50,6 +60,8 @@ wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/lwip_addres
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip/dual_stack.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip/mtu.cpp")
 wgc_register_files(BACKEND "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/native.hpp")
+wgc_register_files(BACKEND "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/runtime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/udp.cpp")
 wgc_register_files(BACKEND "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/native.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/runtime.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/windows/udp.cpp")
@@ -64,16 +76,18 @@ target_include_directories(wgc_config_backend PRIVATE "${CMAKE_CURRENT_SOURCE_DI
   "${WGC_DEP_ROOT}/source/libsodium-1.0.23/src/libsodium")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/internal/config_backend.cpp"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
-target_link_libraries(wireguard-client PRIVATE wgc_api wgc_api_operation wgc_config wgc_config_backend wgc_policy wgc_packet_validation)
+target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_api wgc_api_operation wgc_config wgc_config_backend wgc_policy wgc_packet_validation)
 wgc_vendor_adapter_objects(wgc_bind "${CMAKE_CURRENT_SOURCE_DIR}/src/bind.cpp")
 target_include_directories(wgc_bind PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 wgc_vendor_bridge_objects(wgc_bind_bridge "${CMAKE_CURRENT_SOURCE_DIR}/src/bind_bridge.c")
 target_include_directories(wgc_bind_bridge PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${nt}/include")
-target_compile_definitions(wgc_bind_bridge PRIVATE _POSIX_C_SOURCE=200809L)
-target_compile_options(wgc_bind_bridge PRIVATE -Wall -Wextra -Werror -pedantic-errors)
+if(NOT WIN32)
+  target_compile_definitions(wgc_bind_bridge PRIVATE _POSIX_C_SOURCE=200809L)
+  target_compile_options(wgc_bind_bridge PRIVATE -Wall -Wextra -Werror -pedantic-errors)
+endif()
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/bind.hpp")
 wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/bind_bridge.h")
-target_link_libraries(wireguard-client PRIVATE wgc_bind wgc_bind_bridge)
+target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_bind wgc_bind_bridge)
 wgc_vendor_adapter_objects(wgc_packets "${CMAKE_CURRENT_SOURCE_DIR}/src/packets.cpp")
 target_include_directories(wgc_packets PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${WGC_BUNDLE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include"
@@ -82,17 +96,19 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/packets.cpp"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
 wgc_vendor_bridge_objects(wgc_packets_bridge "${CMAKE_CURRENT_SOURCE_DIR}/src/packets_bridge.c")
 target_include_directories(wgc_packets_bridge PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${nt}/include")
-target_compile_definitions(wgc_packets_bridge PRIVATE _POSIX_C_SOURCE=200809L)
-target_compile_options(wgc_packets_bridge PRIVATE -Wall -Wextra -Werror -pedantic-errors)
+if(NOT WIN32)
+  target_compile_definitions(wgc_packets_bridge PRIVATE _POSIX_C_SOURCE=200809L)
+  target_compile_options(wgc_packets_bridge PRIVATE -Wall -Wextra -Werror -pedantic-errors)
+endif()
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/packets.hpp")
 wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/packets_bridge.h")
-target_link_libraries(wireguard-client PRIVATE wgc_packets wgc_packets_bridge)
+target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_packets wgc_packets_bridge)
 wgc_vendor_adapter_objects(wgc_owner "${CMAKE_CURRENT_SOURCE_DIR}/src/owner.cpp")
 target_include_directories(wgc_owner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include" "${WGC_SODIUM_PREFIX}/include")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/owner.cpp"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
-target_link_libraries(wireguard-client PRIVATE wgc_owner)
+target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_owner)
 wgc_vendor_adapter_objects(wgc_stream "${CMAKE_CURRENT_SOURCE_DIR}/src/stream.cpp")
 target_include_directories(wgc_stream PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include" "${WGC_SODIUM_PREFIX}/include")
@@ -101,7 +117,7 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/stream.cpp"
 wgc_common_objects(wgc_stream_api "${CMAKE_CURRENT_SOURCE_DIR}/src/stream_api.cpp")
 target_include_directories(wgc_stream_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include")
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/stream.hpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/internal/api_handles.hpp")
-target_link_libraries(wireguard-client PRIVATE wgc_stream wgc_stream_api)
+target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_stream wgc_stream_api)
 wgc_vendor_adapter_objects(wgc_datagram "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.cpp")
 target_include_directories(wgc_datagram PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports/lwip" "${lw}/src/include" "${WGC_SODIUM_PREFIX}/include")
@@ -110,7 +126,7 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.cpp"
 wgc_common_objects(wgc_datagram_api "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram_api.cpp")
 target_include_directories(wgc_datagram_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/include")
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/datagram.hpp")
-target_link_libraries(wireguard-client PRIVATE wgc_datagram wgc_datagram_api)
+target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_datagram wgc_datagram_api)
 wgc_vendor_adapter_objects(wgc_resolver "${CMAKE_CURRENT_SOURCE_DIR}/src/resolver.cpp")
 target_include_directories(wgc_resolver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
   "${WGC_SODIUM_PREFIX}/include")
@@ -121,7 +137,7 @@ target_include_directories(wgc_resolver_api PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}
 wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/dns.hpp")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/dns/parser.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/dns/transport.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dns/candidates.cpp")
-target_link_libraries(wireguard-client PRIVATE wgc_resolver wgc_resolver_api)
+target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_resolver wgc_resolver_api)
 wgc_common_objects(wgc_lifecycle_api "${CMAKE_CURRENT_SOURCE_DIR}/src/lifecycle_api.cpp")
 wgc_common_objects(wgc_tunnel "${CMAKE_CURRENT_SOURCE_DIR}/src/tunnel.cpp")
 wgc_vendor_adapter_objects(wgc_engine "${CMAKE_CURRENT_SOURCE_DIR}/src/engine.cpp")
@@ -131,12 +147,14 @@ endforeach()
 wgc_vendor_bridge_objects(wgc_engine_bridge "${CMAKE_CURRENT_SOURCE_DIR}/src/engine_bridge.c")
 target_include_directories(wgc_engine_bridge PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${WGC_BUNDLE_DIR}"
   "${nt}/include" "${nt}/src" "${WGC_SODIUM_PREFIX}/include")
-target_compile_definitions(wgc_engine_bridge PRIVATE _GNU_SOURCE _POSIX_C_SOURCE=200809L)
-target_compile_options(wgc_engine_bridge PRIVATE -Wall -Wextra -Werror -pedantic-errors)
+if(NOT WIN32)
+  target_compile_definitions(wgc_engine_bridge PRIVATE _GNU_SOURCE _POSIX_C_SOURCE=200809L)
+  target_compile_options(wgc_engine_bridge PRIVATE -Wall -Wextra -Werror -pedantic-errors)
+endif()
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/engine_bridge.c"
   PROPERTIES OBJECT_DEPENDS "${WGC_BUNDLE_DIR}/vendor_prefix.h")
 wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/src/engine_bridge.h")
-target_link_libraries(wireguard-client PRIVATE wgc_lifecycle_api wgc_tunnel wgc_engine wgc_engine_bridge)
+target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE wgc_lifecycle_api wgc_tunnel wgc_engine wgc_engine_bridge)
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/lifecycle.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/peer.c" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/peer.h"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/teardown.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/lifetime_driver.c"
@@ -176,7 +194,17 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/decisions.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/engine_bridge.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy/engine_bridge.h")
 option(WGC_BUILD_BENCHMARKS "Build controlled resource/throughput comparison consumers" OFF)
-add_subdirectory(examples/portable-client)
+if(NOT WIN32)
+  add_subdirectory(examples/portable-client)
+else()
+  wgc_register_files(COMMON "${CMAKE_CURRENT_SOURCE_DIR}/examples/portable-client/network.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/portable-client/network.hpp")
+  wgc_register_files(ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/examples/portable-client/main.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/portable-client/profile.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/portable-client/transitions.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/portable-client/c17.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/portable-client/tls.cpp")
+endif()
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/egress/control.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/egress/coexist.cpp")
 wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/consumer.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stress/cycles.cpp"
@@ -193,8 +221,10 @@ wgc_register_files(TEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/ownership.cp
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/tls_autonomous.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/lookup_guard.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/lookup_control.cpp")
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Install.cmake")
-if(BUILD_TESTING)
+if(NOT WIN32)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Install.cmake")
+endif()
+if(BUILD_TESTING AND NOT WIN32)
   add_subdirectory(tests/link)
   add_subdirectory(tests/api)
   add_subdirectory(tests/policy)
@@ -211,6 +241,29 @@ if(BUILD_TESTING)
   add_subdirectory(tests/stress)
   add_subdirectory(tests/distribution)
 endif()
+if(WIN32)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows/Client.cmake")
+endif()
+wgc_register_files(TEST
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/anchor.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/boundary_wait.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/config_inject.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/config_observer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/engine_injected.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/identity.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/lifecycle.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/lifecycle.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/network_guard.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/owner.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/owner_aliases.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/owner_injected.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/packets.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/packets_injected.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/runtime_injected.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/teardown.hpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/tunnel_injected.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/peer.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract/peer.h")
 wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/tests/link"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/api" "${CMAKE_CURRENT_SOURCE_DIR}/tests/policy"
@@ -223,5 +276,5 @@ wgc_add_boundary_checks(static-core ROOTS "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/udp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ip" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
-  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports")
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ports" "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/contract")
 wgc_map_registered_source_paths()

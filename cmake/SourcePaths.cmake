@@ -8,6 +8,9 @@ set(WGC_FILE_PREFIX_MAPS
   "-ffile-prefix-map=${PROJECT_SOURCE_DIR}=/wireguard-client/source"
   "-ffile-prefix-map=${PROJECT_BINARY_DIR}=/wireguard-client/build")
 function(wgc_map_registered_source_paths)
+  if(MSVC)
+    return()
+  endif()
   get_property(targets GLOBAL PROPERTY WGC_COMPILE_TARGETS)
   list(REMOVE_DUPLICATES targets)
   foreach(target IN LISTS targets)

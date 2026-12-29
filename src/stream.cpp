@@ -84,7 +84,7 @@ struct Stream::Impl {
         }
     }
     void notify() noexcept { signal(dial_event); signal(read_event); signal(write_event); }
-    Status lock_queue(platform::Lock& out, platform::Event& event, Deadline deadline) noexcept {
+    Status lock_queue(platform::Lock& out, platform::Event& event, Deadline limit) noexcept {
         for (;;) {
             const auto cause = terminal.load();
             if (cause != Status::ok) return cause;
@@ -95,9 +95,9 @@ struct Stream::Impl {
             if (sampled != Status::ok) return sampled;
             const auto observed = terminal.load();
             if (observed != Status::ok) return observed;
-            if (now.nanoseconds >= deadline.nanoseconds) return Status::timed_out;
+            if (now.nanoseconds >= limit.nanoseconds) return Status::timed_out;
             const auto retry = now.nanoseconds > infinity - 1000000 ? infinity : now.nanoseconds + 1000000;
-            const auto waited = event.wait({std::min(deadline.nanoseconds, retry)}, wait_token);
+            const auto waited = event.wait({std::min(limit.nanoseconds, retry)}, wait_token);
             if (waited != Status::ok && waited != Status::timed_out) {
                 const auto failure = terminal.load();
                 return failure == Status::ok ? waited : failure;
@@ -110,10 +110,10 @@ struct Stream::Impl {
         notify();
     }
     void expire() noexcept {
-        auto pending = Status::busy;
+        auto expected_dial = Status::busy;
         // Previously observed on-time readiness wins over timeout. A callback
         // running after the deadline never creates that readiness.
-        if (dial.compare_exchange_strong(pending, Status::timed_out)) {
+        if (dial.compare_exchange_strong(expected_dial, Status::timed_out)) {
             auto expected = Status::ok;
             (void)terminal.compare_exchange_strong(expected, Status::timed_out);
             notify();
@@ -356,7 +356,7 @@ Deadline Streams::drive(Deadline now) noexcept {
             if (!self.pcb) { self.fail(Status::exhausted); next = now; continue; }
             auto error = tcp_bind(self.pcb, &local, 0);
             if (error == ERR_OK) error = impl_->policy->permit_flow(InnerProtocol::tcp,
-                {*assigned, self.pcb->local_port}, self.destination, self.permission) == Status::ok ? ERR_OK : ERR_RTE;
+                {*assigned, self.pcb->local_port}, self.destination, self.permission) == Status::ok ? err_t{ERR_OK} : err_t{ERR_RTE};
             if (error != ERR_OK) { self.fail(failure(error)); next = now; continue; }
             tcp_arg(self.pcb, &self); tcp_err(self.pcb, Stream::Impl::error);
             tcp_recv(self.pcb, Stream::Impl::received); tcp_sent(self.pcb, Stream::Impl::sent);

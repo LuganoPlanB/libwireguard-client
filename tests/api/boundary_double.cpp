@@ -15,7 +15,11 @@
 #include <new>
 #include <stdexcept>
 #include <utility>
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+extern "C" void boundary_native_waiter_thread() noexcept;
+#else
 #include <poll.h>
+#endif
 
 namespace {
 int injected_kind{};
@@ -92,6 +96,9 @@ std::atomic<Context*> observed_waiter{};
 
 void waiter(void* pointer) {
     auto& context = *static_cast<Context*>(pointer);
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+    boundary_native_waiter_thread();
+#endif
     {
         std::lock_guard lock(context.mutex);
         context.waiting = true;
@@ -160,6 +167,16 @@ void actor(void* pointer) {
 }
 }
 
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+extern "C" void boundary_native_wait_entered() noexcept {
+    Context* context = observed_waiter.load();
+    if (!context) return;
+    (void)wgc::boundary::callback([&] {
+        std::lock_guard lock(context->mutex);
+        context->registered = true; context->changed.notify_all(); return 0;
+    }, [&](wgc_error error) noexcept { context->fail(error); }, -1);
+}
+#else
 extern "C" int __real_poll(pollfd*, nfds_t, int);
 extern "C" int __wrap_poll(pollfd* descriptors, nfds_t count, int timeout) noexcept {
     Context* context = observed_waiter.load();
@@ -172,6 +189,7 @@ extern "C" int __wrap_poll(pollfd* descriptors, nfds_t count, int timeout) noexc
         return __real_poll(descriptors, count, timeout);
     }, [&](wgc_error error) noexcept { if (context != nullptr) context->fail(error); }, -1);
 }
+#endif
 
 namespace wgc::detail {
 wgc_error error_name(wgc_error, const char*& name) {
@@ -291,9 +309,14 @@ extern "C" int boundary_callback_worker(int kind, int step, int worker) {
     return result;
 }
 
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+extern "C" int contract_network_positive() noexcept;
+extern "C" int boundary_network_control() { return contract_network_positive(); }
+#else
 extern "C" int socket(int, int, int) noexcept;
 extern "C" int boundary_network_control() {
     const auto before = network_attempts();
     const int result = socket(2, 2, 0);
     return result == -1 && network_attempts() == before + 1 ? 0 : 1;
 }
+#endif

@@ -352,7 +352,7 @@ Deadline Datagrams::drive(Deadline now) noexcept {
             auto error = udp_bind(self.pcb, &local, static_cast<u16_t>(impl_->next_port++));
             if (error == ERR_OK) self.local_port.store(self.pcb->local_port);
             if (error == ERR_OK) error = impl_->policy->permit_flow(InnerProtocol::udp,
-                {*assigned, self.pcb->local_port}, self.destination, self.permission) == Status::ok ? ERR_OK : ERR_RTE;
+                {*assigned, self.pcb->local_port}, self.destination, self.permission) == Status::ok ? err_t{ERR_OK} : err_t{ERR_RTE};
             if (error == ERR_OK) error = udp_connect(self.pcb, &remote, self.destination.port);
             if (error != ERR_OK) { self.fail(failure(error)); next = now; continue; }
             udp_recv(self.pcb, Datagram::Impl::receive, &self);

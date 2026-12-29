@@ -1,5 +1,17 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
 # SPDX-License-Identifier: GPL-3.0-or-later
+if(WIN32)
+  set(WGC_BUNDLE_DIR "${WGC_DEP_ROOT}/bundle")
+  file(MAKE_DIRECTORY "${WGC_BUNDLE_DIR}")
+  # Windows maps COFF labels after compilation, leaving upstream declarations intact.
+  file(WRITE "${WGC_BUNDLE_DIR}/vendor_prefix.h" "/* COFF namespace applied after compilation. */\n")
+  set(WGC_CLIENT_TARGET wgc_client_objects)
+  add_library(${WGC_CLIENT_TARGET} STATIC)
+  set_target_properties(${WGC_CLIENT_TARGET} PROPERTIES LINKER_LANGUAGE CXX)
+  target_link_libraries(${WGC_CLIENT_TARGET} PRIVATE ${WGC_BACKEND_TARGET})
+  set(WGC_ARCHIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}/wireguard-client.lib")
+  wgc_require_production_backend(${WGC_CLIENT_TARGET})
+else()
 
 # GNU ELF tools are part of this phase's native Linux toolchain. Other object
 # formats require a separately verified implementation, never an ar-of-archives.
@@ -26,12 +38,14 @@ add_custom_command(OUTPUT "${WGC_VENDOR_OBJECT}" "${WGC_CLOCK_OBJECT}"
 set_source_files_properties("${WGC_VENDOR_OBJECT}" "${WGC_CLOCK_OBJECT}"
   PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
 add_library(wireguard-client STATIC "${WGC_VENDOR_OBJECT}" "${WGC_CLOCK_OBJECT}")
+set(WGC_CLIENT_TARGET wireguard-client)
 set_target_properties(wireguard-client PROPERTIES LINKER_LANGUAGE CXX
   ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 set(WGC_ARCHIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}wireguard-client${CMAKE_STATIC_LIBRARY_SUFFIX}")
 target_link_libraries(wireguard-client PRIVATE wgc_linux Threads::Threads)
 wgc_require_production_backend(wireguard-client)
 wgc_add_production_archive_check(static-core wireguard-client)
+endif()
 
 # Redistributed source/license material stays bound to the verified extracts.
 set(WGC_LICENSE_DIR "${WGC_DEP_ROOT}/licenses")

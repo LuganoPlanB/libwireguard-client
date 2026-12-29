@@ -4,7 +4,11 @@
 #include "vendor_prefix.h"
 #include "engine_bridge.h"
 #include "peer/wg_allowedips.h"
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+#include <winsock2.h>
+#else
 #include <sys/socket.h>
+#endif
 
 /* Test-only opaque identity. The locked trie stores it without dereferencing. */
 struct wg_peer { unsigned token; };
