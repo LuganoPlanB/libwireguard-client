@@ -1,0 +1,27 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026-2027 Denis Roio, Plan B foundation
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef WGC_OWNER_NATIVE_ALIASES_H
+#define WGC_OWNER_NATIVE_ALIASES_H
+// Preserve the original test assertions; native consumers call the actual
+// private dependency for the ELF wrapper's corresponding real entry.
+#define __real_wgc_private_lwip_init wgc_private_lwip_init
+#define __real_wgc_private_sys_restart_timeouts wgc_private_sys_restart_timeouts
+#define __real_wgc_private_sys_check_timeouts wgc_private_sys_check_timeouts
+#define __real_wgc_private_sys_timeouts_sleeptime wgc_private_sys_timeouts_sleeptime
+#define __real_wgc_private_sys_timeout wgc_private_sys_timeout
+#define __real_wgc_private_sys_untimeout wgc_private_sys_untimeout
+#define __real_wgc_private_netif_add wgc_private_netif_add
+#define __real_wgc_private_netif_set_default wgc_private_netif_set_default
+#define __real_wgc_private_netif_set_up wgc_private_netif_set_up
+#define __real_wgc_private_netif_set_down wgc_private_netif_set_down
+#define __real_wgc_private_netif_set_link_up wgc_private_netif_set_link_up
+#define __real_wgc_private_netif_set_link_down wgc_private_netif_set_link_down
+#define __real_wgc_private_netif_remove wgc_private_netif_remove
+#define __real_wgc_private_ip4_route wgc_private_ip4_route
+#define __real_wgc_private_ip4_output_if wgc_private_ip4_output_if
+#define __real_wgc_private_pbuf_alloc wgc_private_pbuf_alloc
+#define __real_wgc_private_pbuf_take wgc_private_pbuf_take
+#define __real_wgc_private_pbuf_copy_partial wgc_private_pbuf_copy_partial
+#define __real_wgc_private_pbuf_free wgc_private_pbuf_free
+#define __real_wgc_private_ip_input wgc_private_ip_input
+#endif

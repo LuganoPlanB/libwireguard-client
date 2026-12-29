@@ -104,7 +104,7 @@ struct Owner::Impl {
             if (sent == Status::ok && self.policy.commit_transmit(admission) != Status::ok) {
                 self.fail(Status::system_error); return ERR_IF;
             }
-            return sent == Status::ok ? ERR_OK : sent == Status::exhausted ? ERR_MEM : ERR_IF;
+            return sent == Status::ok ? err_t{ERR_OK} : sent == Status::exhausted ? err_t{ERR_MEM} : err_t{ERR_IF};
         } catch (const std::bad_alloc&) { self.fail(Status::exhausted); return ERR_MEM; }
         catch (...) { self.fail(Status::system_error); return ERR_IF; }
     }

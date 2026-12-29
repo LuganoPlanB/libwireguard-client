@@ -33,7 +33,10 @@ std::atomic<std::size_t> live_allocations{};
 std::array<std::atomic<void*>, 16> c_allocations{};
 std::atomic<unsigned> live_c_allocations{};
 thread_local bool hold_lock{};
-thread_local bool hold_after_lock{}, fail_try{};
+thread_local bool hold_after_lock{};
+#if !defined(WGC_WINDOWS_CONTRACT_TEST)
+thread_local bool fail_try{};
+#endif
 struct Gate {
     std::mutex mutex;
     std::condition_variable changed;
@@ -262,6 +265,7 @@ bool contention() {
     // Refused output must not activate this flow's inbound permission metadata.
     CHECK(queues.receive(out, count) == Status::denied && count == 0);
     CHECK(outgoing.free_once());
+#if !defined(WGC_WINDOWS_CONTRACT_TEST)
     // Even an unexpected try-lock failure cannot reenter the held queue mutex.
     Packets failed; CHECK(failed.initialize(f.config, policy, {}) == Status::ok);
     Chain another(packet(false)); CHECK(another.value);
@@ -277,7 +281,9 @@ bool contention() {
     CHECK(second_acquired && failed_before_release);
     CHECK(failure == Status::system_error && failed.status() == Status::system_error && result == -1);
     CHECK(failed.stats(false).packets == 0 && failed.stats(true).packets == 0);
-    CHECK(another.free_once()); return true;
+    CHECK(another.free_once());
+#endif
+    return true;
 }
 bool batches() {
     Fixture f(3, 1800); PacketPolicy policy(f.config); Packets queues;
@@ -383,10 +389,16 @@ void operator delete(void* ptr) noexcept { release(ptr); }
 void operator delete[](void* ptr) noexcept { release(ptr); }
 void operator delete(void* ptr, std::size_t) noexcept { release(ptr); }
 void operator delete[](void* ptr, std::size_t) noexcept { release(ptr); }
+#if !defined(WGC_WINDOWS_CONTRACT_TEST)
 extern "C" void* __real_calloc(std::size_t, std::size_t);
+#endif
 extern "C" void* __wrap_calloc(std::size_t n, std::size_t size) {
     if (fail_calloc.exchange(false)) return nullptr;
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+    auto* out = std::calloc(n, size);
+#else
     auto* out = __real_calloc(n, size);
+#endif
     if (out) {
         bool recorded = false;
         for (auto& slot : c_allocations) {
@@ -397,14 +409,35 @@ extern "C" void* __wrap_calloc(std::size_t n, std::size_t size) {
     }
     return out;
 }
+#if !defined(WGC_WINDOWS_CONTRACT_TEST)
 extern "C" void __real_free(void*);
+#endif
 extern "C" void __wrap_free(void* pointer) {
     if (pointer) for (auto& slot : c_allocations) {
         void* expected = pointer;
         if (slot.compare_exchange_strong(expected, nullptr)) { --live_c_allocations; break; }
     }
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+    std::free(pointer);
+#else
     __real_free(pointer);
+#endif
 }
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+extern "C" int contract_native_clock(std::uint64_t*) noexcept { return 0; }
+extern "C" int contract_native_wait() noexcept {
+    ++poll_attempts;
+    if (fail_poll.exchange(false)) return 1;
+    if (observe_poll) poll_gate.block();
+    return 0;
+}
+extern "C" void contract_native_lock_before() noexcept {
+    if (hold_lock) { hold_lock = false; lock_gate.block(); }
+}
+extern "C" void contract_native_lock_after() noexcept {
+    if (hold_after_lock) { hold_after_lock = false; lock_gate.block(); }
+}
+#else
 extern "C" int __real_poll(void*, unsigned long, int);
 extern "C" int __wrap_poll(void* fds, unsigned long count, int timeout) {
     ++poll_attempts;
@@ -425,6 +458,7 @@ extern "C" Status __wrap__ZN3wgc8platform5Mutex8try_lockEv(platform::Mutex* mute
     if (fail_try) { fail_try = false; return Status::system_error; }
     return __real__ZN3wgc8platform5Mutex8try_lockEv(mutex);
 }
+#endif
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     mem_init();
@@ -438,5 +472,8 @@ int main(int argc, char** argv) {
     else return 2;
     std::printf("%s: %u assertions, network attempts %zu, outstanding C++/C owners %zu/%u\n",
         argv[1], checks, network_attempts(), live_allocations.load(), live_c_allocations.load());
+    const bool passed = ok && network_attempts() == 0 && live_allocations == 0 && live_c_allocations == 0;
+    std::printf("RESULT portable-packets case=%s passed=%u failed=%u skipped=0 assertions=%u\n",
+        argv[1], passed ? 1U : 0U, passed ? 0U : 1U, checks);
     return ok && network_attempts() == 0 && live_allocations == 0 && live_c_allocations == 0 ? 0 : 1;
 }

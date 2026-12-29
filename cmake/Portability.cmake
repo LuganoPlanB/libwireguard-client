@@ -5,6 +5,52 @@ include_guard(GLOBAL)
 include(CMakeParseArguments)
 
 function(wgc_select_backend output)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    if(NOT CMAKE_C_COMPILER_ID STREQUAL "MSVC" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" OR
+       NOT CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "x64" OR
+       NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64" OR
+       NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$" OR
+       NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR CMAKE_CROSSCOMPILING)
+      message(FATAL_ERROR "Unsupported production target: native MSVC Windows x64 required")
+    endif()
+    include(CheckCSourceCompiles)
+    include(CheckCXXSourceCompiles)
+    file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_FILE}" module_digest)
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" configuration)
+    string(SHA256 identity "${module_digest}|${CMAKE_SYSTEM_NAME}|${CMAKE_SYSTEM_PROCESSOR}|${CMAKE_C_COMPILER}|${CMAKE_C_COMPILER_VERSION}|${CMAKE_CXX_COMPILER}|${CMAKE_CXX_COMPILER_VERSION}|${CMAKE_C_FLAGS}|${CMAKE_CXX_FLAGS}|${CMAKE_BUILD_TYPE}|${CMAKE_C_FLAGS_${configuration}}|${CMAKE_CXX_FLAGS_${configuration}}|${CMAKE_MSVC_RUNTIME_LIBRARY}")
+    set(CMAKE_C_STANDARD 17)
+    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_TRY_COMPILE_CONFIGURATION "${CMAKE_BUILD_TYPE}")
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    set(CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../include")
+    check_c_source_compiles("#include <wireguard_client.h>
+#if !defined(_WIN64) || !defined(_M_X64) || defined(_M_ARM64EC)
+#error wrong compiler target
+#endif
+_Static_assert(sizeof(void*) == 8 && sizeof(long) == 4, \"LLP64\");
+struct Abi { char tag; void* pointer; };
+_Static_assert(sizeof(struct Abi) == 16 && _Alignof(struct Abi) == 8, \"native alignment\");
+_Static_assert(sizeof(wgc_config) == 128 && _Alignof(wgc_config) == 8, \"config ABI\");
+_Static_assert(sizeof(wgc_tunnel_status) == 40 && _Alignof(wgc_tunnel_status) == 8, \"status ABI\");
+int probe(void) { return 0; }" WGC_WINDOWS_C_ABI_${identity})
+    check_cxx_source_compiles("#include <bit>
+#include <wireguard_client.h>
+#if !defined(_WIN64) || !defined(_M_X64) || defined(_M_ARM64EC)
+#error wrong compiler target
+#endif
+static_assert(sizeof(void*) == 8 && sizeof(long) == 4);
+static_assert(std::endian::native == std::endian::little);
+struct Abi { char tag; void* pointer; };
+static_assert(sizeof(Abi) == 16 && alignof(Abi) == 8);
+static_assert(sizeof(wgc_config) == 128 && alignof(wgc_config) == 8);
+static_assert(sizeof(wgc_tunnel_status) == 40 && alignof(wgc_tunnel_status) == 8);
+int probe() { return 0; }" WGC_WINDOWS_ABI_${identity})
+    if(NOT WGC_WINDOWS_C_ABI_${identity} OR NOT WGC_WINDOWS_ABI_${identity})
+      message(FATAL_ERROR "Unsupported compiled target ABI for Windows x64")
+    endif()
+    set(${output} windows PARENT_SCOPE)
+    return()
+  endif()
   set(pointer_bytes 8)
   set(abi "defined(__x86_64__)")
   if(WGC_MUSL)
@@ -80,7 +126,8 @@ function(wgc_configure_cpp_target target role)
   target_compile_features(${target} PRIVATE cxx_std_20)
   set_target_properties(${target} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
   target_compile_options(${target} PRIVATE
-    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Wall;-Wextra;-Werror;-pedantic-errors>)
+    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Wall;-Wextra;-Werror;-pedantic-errors>
+    $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/W4;/WX;/EHsc;/permissive-;/Zc:__cplusplus>)
   get_target_property(sources ${target} SOURCES)
   wgc_register_files(${role} ${sources})
   set_property(GLOBAL APPEND PROPERTY WGC_COMPILE_TARGETS ${target})
@@ -160,7 +207,8 @@ function(wgc_require_production_backend target)
   endif()
   list(GET backends 0 backend)
   get_target_property(marker ${backend} INTERFACE_WGC_BACKEND)
-  if(NOT marker MATCHES "^linux:")
+  wgc_select_backend(selected)
+  if(NOT marker MATCHES "^${selected}:")
     message(FATAL_ERROR "WGC_BACKEND test backend cannot satisfy production ${target}")
   endif()
 endfunction()
@@ -184,7 +232,8 @@ function(wgc_platform_objects target)
   wgc_select_backend(backend)
   add_library(${target} OBJECT ${ARGN})
   wgc_configure_cpp_target(${target} BACKEND)
-  target_compile_definitions(${target} PRIVATE WGC_NATIVE_BACKEND_LINUX=1)
+  string(TOUPPER "${backend}" native)
+  target_compile_definitions(${target} PRIVATE WGC_NATIVE_BACKEND_${native}=1)
   _wgc_mark_backend(${target} "${backend}")
 endfunction()
 
@@ -241,6 +290,15 @@ function(wgc_add_boundary_checks prefix)
   if(NOT result EQUAL 0)
     message(FATAL_ERROR "Source boundary check failed:\n${output}${errors}")
   endif()
+  if(WIN32)
+    # Compile settings are a production gate even when CTest is disabled.
+    add_custom_target(${prefix}-commands-check ALL COMMAND "${CMAKE_COMMAND}"
+      "-DMANIFEST=${manifest}" "-DDATABASE=${CMAKE_BINARY_DIR}/compile_commands.json"
+      -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/checks/CheckCommands.cmake" VERBATIM)
+    foreach(target IN LISTS targets)
+      add_dependencies(${target} ${prefix}-commands-check)
+    endforeach()
+  endif()
   if(BUILD_TESTING)
     add_test(NAME ${prefix}-sources COMMAND "${CMAKE_COMMAND}" "-DMANIFEST=${manifest}"
       -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/checks/CheckSources.cmake")
@@ -252,8 +310,12 @@ function(wgc_add_boundary_checks prefix)
     list(APPEND portable_objects ${ARG_COMMON_OBJECTS})
     list(REMOVE_DUPLICATES portable_objects)
     foreach(target IN LISTS portable_objects)
+      set(import_tool "${CMAKE_NM}")
+      if(WIN32)
+        set(import_tool "${WGC_DUMPBIN}")
+      endif()
       add_test(NAME ${prefix}-imports-${target} COMMAND "${CMAKE_COMMAND}"
-        "-DNM=${CMAKE_NM}" "-DOBJECTS=$<TARGET_OBJECTS:${target}>"
+        "-DNM=${import_tool}" "-DWGC_COFF=${WIN32}" "-DOBJECTS=$<TARGET_OBJECTS:${target}>"
         -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/checks/CheckImports.cmake")
       set_tests_properties(${prefix}-imports-${target} PROPERTIES LABELS portability TIMEOUT 10)
     endforeach()

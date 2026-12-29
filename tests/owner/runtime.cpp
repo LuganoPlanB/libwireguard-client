@@ -28,6 +28,10 @@ extern "C" {
 #include <new>
 #include <thread>
 #include <vector>
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+#include "../windows/contract/owner_aliases.h"
+#include <cstdlib>
+#endif
 
 using namespace wgc;
 namespace {
@@ -422,6 +426,23 @@ bool failure() {
     return true;
 }
 }
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+extern "C" int contract_native_clock(std::uint64_t* out) noexcept {
+    if(Owner::on_stack_thread()&&fail_clock.load()>=0&&fail_clock.fetch_sub(1)==0)return -1;
+    if(virtual_clock){*out=nanoseconds.load();return 1;}
+    return 0;
+}
+extern "C" int contract_native_wait() noexcept {
+    if(active&&Owner::on_stack_thread()){
+        ++active->polls;active->changed();if(active->hold_poll.exchange(false))active->poll_gate.hold();
+    }
+    return 0;
+}
+extern "C" void contract_native_lock_before() noexcept {}
+extern "C" void contract_native_lock_after() noexcept {
+    if(hold_queue){hold_queue=false;active->queue_gate.hold();}
+}
+#else
 extern "C" int __real_clock_gettime(clockid_t,timespec*);
 extern "C" int __wrap_clock_gettime(clockid_t id,timespec* out){
     if(id==CLOCK_MONOTONIC&&Owner::on_stack_thread()&&fail_clock.load()>=0&&fail_clock.fetch_sub(1)==0){errno=EIO;return -1;}
@@ -441,6 +462,7 @@ extern "C" Status __wrap__ZN3wgc8platform5Mutex4lockEv(platform::Mutex* mutex){
     if(hold_queue&&status==Status::ok){hold_queue=false;active->queue_gate.hold();}
     return status;
 }
+#endif
 #define WRAP_RET(type,name,args,call) \
 extern "C" type __real_wgc_private_##name args; \
 extern "C" type __wrap_wgc_private_##name args {trace();return __real_wgc_private_##name call;}
@@ -493,11 +515,24 @@ extern "C" err_t __wrap_wgc_private_ip_input(pbuf* packet,netif* device){
     const auto result=active->fail_input.exchange(false)?static_cast<err_t>(ERR_MEM):__real_wgc_private_ip_input(packet,device);
     active->changed();return static_cast<err_t>(result);
 }
+bool allocation_fault(){return Owner::on_stack_thread()&&fail_new.load()>=0&&fail_new.fetch_sub(1)==0;}
+#if defined(WGC_WINDOWS_CONTRACT_TEST)
+void* operator new(std::size_t size){
+    if(allocation_fault())throw std::bad_alloc{};
+    if(void* result=std::malloc(size?size:1))return result;
+    throw std::bad_alloc{};
+}
+void* operator new[](std::size_t size){return ::operator new(size);}
+void operator delete(void* pointer) noexcept {std::free(pointer);}
+void operator delete[](void* pointer) noexcept {std::free(pointer);}
+void operator delete(void* pointer,std::size_t) noexcept {std::free(pointer);}
+void operator delete[](void* pointer,std::size_t) noexcept {std::free(pointer);}
+#else
 extern "C" void* __real__Znwm(std::size_t);
 extern "C" void* __real__Znam(std::size_t);
-bool allocation_fault(){return Owner::on_stack_thread()&&fail_new.load()>=0&&fail_new.fetch_sub(1)==0;}
 extern "C" void* __wrap__Znwm(std::size_t size){if(allocation_fault())throw std::bad_alloc{};return __real__Znwm(size);}
 extern "C" void* __wrap__Znam(std::size_t size){if(allocation_fault())throw std::bad_alloc{};return __real__Znam(size);}
+#endif
 int main(int argc,char** argv){
     if(argc!=2)return 2;
     bool ok=false;
@@ -516,5 +551,7 @@ int main(int argc,char** argv){
     else if(std::strcmp(argv[1],"timer-bounds")==0)ok=timer_bounds();
     else return 2;
     std::printf("owner %s: %u assertions, network attempts %zu\n",argv[1],checks,network_attempts());
+    std::printf("RESULT portable-owner case=%s passed=%u failed=%u skipped=0 assertions=%u\n",
+        argv[1],ok&&network_attempts()==0?1U:0U,ok&&network_attempts()==0?0U:1U,checks);
     return ok&&network_attempts()==0?0:1;
 }

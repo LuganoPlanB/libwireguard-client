@@ -48,7 +48,8 @@ std::unique_ptr<ConfigSnapshot> snapshot(std::span<const Prefix> prefixes) {
     f.local[1] = public_address(v6(0xfd, 2));
     f.config.local_address_count = 2;
     f.config.resolver = nullptr;
-    f.config.allowed_prefix_count = prefixes.size();
+    if (prefixes.size() > maximum_allowed_prefixes) return {};
+    f.config.allowed_prefix_count = static_cast<std::uint32_t>(prefixes.size());
     for (std::size_t i = 0; i < prefixes.size(); ++i) {
         f.routes[i].address = public_address(prefixes[i].network);
         f.routes[i].length = prefixes[i].length;
@@ -197,7 +198,7 @@ bool decisions() {
 
 policy_engine_address engine_address(const Address& address) {
     policy_engine_address out{};
-    out.family = address.family == AddressFamily::ipv4 ? 4 : 6;
+    out.family = address.family == AddressFamily::ipv4 ? uint8_t{4} : uint8_t{6};
     for (std::size_t i = 0; i < 16; ++i) out.bytes[i] = std::to_integer<uint8_t>(address.octets[i]);
     return out;
 }

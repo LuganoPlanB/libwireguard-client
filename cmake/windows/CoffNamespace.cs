@@ -63,7 +63,11 @@ public static class WgcCoffNamespace
             if (stringSize == 0 && Strings + 4 == bytes.Length) stringSize = 4;
             Need(stringSize >= 4 && Strings + (long)stringSize == bytes.Length,
                 "unsupported trailing bytes or invalid string table");
-            bool isaFallback = false;
+            var compilerFallbacks = new Dictionary<string, string>(StringComparer.Ordinal) {
+                { "__isa_available_default", "/alternatename:__isa_available=__isa_available_default" },
+                { "_Avx2WmemEnabledWeakValue", "/alternatename:_Avx2WmemEnabled=_Avx2WmemEnabledWeakValue" }
+            };
+            var observedFallbacks = new HashSet<string>(StringComparer.Ordinal);
             for (int section = 0; section < sections; ++section)
             {
                 int p = header + section * 40;
@@ -88,12 +92,15 @@ public static class WgcCoffNamespace
                 if (name == ".drectve")
                 {
                     string directives = Encoding.ASCII.GetString(bytes, data, size);
-                    // This exact MSVC CRT vectorizer fallback is compiler
-                    // metadata. Its selectany zero definition is verified below.
-                    const string isa = "/alternatename:__isa_available=__isa_available_default";
-                    string isaToken = @"(?<!\S)" + Regex.Escape(isa) + @"(?=\s|$)";
-                    isaFallback |= Regex.IsMatch(directives, isaToken);
-                    directives = Regex.Replace(directives, isaToken, "");
+                    // Only these exact MSVC CRT/STL fallback tokens are shared
+                    // compiler metadata. Their zero selectany definitions are
+                    // verified below; every other symbol-bearing token fails.
+                    foreach (var fallback in compilerFallbacks)
+                    {
+                        string token = @"(?<!\S)" + Regex.Escape(fallback.Value) + @"(?=\s|$)";
+                        if (Regex.IsMatch(directives, token)) observedFallbacks.Add(fallback.Key);
+                        directives = Regex.Replace(directives, token, "");
+                    }
                     Need(!Regex.IsMatch(directives, @"[/\-](alternatename|include|export|entry|merge):", RegexOptions.IgnoreCase),
                         "symbol-bearing linker directive requires explicit support");
                 }
@@ -111,7 +118,8 @@ public static class WgcCoffNamespace
             }
             foreach (Symbol symbol in Symbols.Where(s => s.Definition))
             {
-                if (symbol.Name != "__isa_available_default") continue;
+                if (!compilerFallbacks.ContainsKey(symbol.Name)) continue;
+                Need(symbol.Section > 0, "compiler fallback must have a section definition");
                 int p = header + (symbol.Section - 1) * 40;
                 int size = Int(U32(bytes, p + 16)), data = Int(U32(bytes, p + 20));
                 Symbol sectionSymbol = Symbols.FirstOrDefault(s => s.Section == symbol.Section && s.Storage == 3 &&
@@ -119,11 +127,16 @@ public static class WgcCoffNamespace
                 Need(symbol.Value == 0 && (U32(bytes, p + 36) & 0x1000) != 0 && sectionSymbol != null &&
                     bytes[sectionSymbol.Offset + SymbolSize + 14] == 2 && U16(bytes, p + 32) == 0,
                     "unexpected compiler COMDAT metadata: " + symbol.Name);
-                Need(isaFallback && ShortName(bytes, p) == ".bss" && size == 4 && data == 0,
-                    "unexpected MSVC ISA fallback definition");
+                Need(observedFallbacks.Contains(symbol.Name) && ShortName(bytes, p) == ".bss" && size == 4 && data == 0,
+                    "unexpected MSVC fallback definition: " + symbol.Name);
+                if (symbol.Name == "_Avx2WmemEnabledWeakValue")
+                    Need(U32(bytes, p + 36) == 0xc0301080 && U32(bytes, p + 24) == 0,
+                        "unexpected MSVC STL fallback section metadata");
                 CompilerDefinitions.Add(symbol.Name);
             }
-            Need(!isaFallback || CompilerDefinitions.Contains("__isa_available_default"), "missing MSVC ISA fallback definition");
+            foreach (string fallback in observedFallbacks)
+                Need(CompilerDefinitions.Contains(fallback) && Symbols.Count(s => s.Definition && s.Name == fallback) == 1,
+                    "missing/duplicate MSVC fallback definition: " + fallback);
         }
         public byte[] Rename(SortedSet<string> names)
         {
@@ -223,6 +236,15 @@ public static class WgcCoffNamespace
         Need(result.Count > 0, "empty object set");
         return result;
     }
+    public static int DefinitionCount(string[] inputs, string name)
+    {
+        return ReadInputs(inputs).Sum(m => m.Object.Symbols.Count(s => s.Definition && s.Name == name));
+    }
+    public static string[] DefinitionNames(string[] inputs)
+    {
+        return ReadInputs(inputs).SelectMany(m => m.Object.Symbols).Where(s => s.Definition)
+            .Select(s => s.Name).Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+    }
     static void Add(List<Member> result, byte[] bytes, string input, string name, int group, int index)
     {
         ObjectFile obj;
@@ -233,7 +255,10 @@ public static class WgcCoffNamespace
     }
     public static SortedSet<string> Names(List<Member> members)
     {
-        var names = new SortedSet<string>(StringComparer.Ordinal);
+        // sys_now is the one upstream hook supplied by a first-party consumer.
+        // Seed it without treating the C++ clock's other definitions as vendor
+        // symbols. Existing C-only probes may still supply it among vendors.
+        var names = new SortedSet<string>(StringComparer.Ordinal) { "sys_now" };
         foreach (var m in members)
             foreach (var s in m.Object.Symbols.Where(s => s.Definition && !m.Object.CompilerDefinitions.Contains(s.Name)))
             {
@@ -244,7 +269,6 @@ public static class WgcCoffNamespace
                     "unsupported/reserved vendor definition: " + s.Name);
                 names.Add(s.Name);
             }
-        Need(names.Contains("sys_now"), "clock hook must be part of the object set");
         return names;
     }
     public static string Map(SortedSet<string> names) { return String.Join("", names.Select(n => n + " " + Prefix + n + "\n")); }

@@ -2,6 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 include(ExternalProject)
+if(WIN32)
+  include("${CMAKE_CURRENT_LIST_DIR}/windows/Engine.cmake")
+  set(WGC_SODIUM_PREFIX "${WGC_DEP_ROOT}/sodium-install")
+  wgc_register_files(VENDOR ${WGC_WINDOWS_ENGINE_SOURCES} ${WGC_WINDOWS_LWIP_SOURCES})
+  wgc_register_files(DEPENDENCY_PORT "${CMAKE_CURRENT_LIST_DIR}/ports/lwip/lwipopts.h"
+    "${CMAKE_CURRENT_LIST_DIR}/ports/lwip/arch/cc.h" "${CMAKE_CURRENT_LIST_DIR}/windows/lwip/arch/cc.h")
+  wgc_register_files(TEST "${PROJECT_SOURCE_DIR}/tests/link/dependency_smoke.c"
+    "${PROJECT_SOURCE_DIR}/tests/link/dependency_smoke.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/link/consumer_c.c" "${PROJECT_SOURCE_DIR}/tests/link/consumer_cpp.cpp"
+    "${PROJECT_SOURCE_DIR}/tests/link/collision.c" "${PROJECT_SOURCE_DIR}/tests/link/consumer_probe.h")
+  return()
+endif()
 if(WGC_MUSL)
   set(sodium_env "LDFLAGS=-static")
   set(sodium_host "--host=${WGC_HOST_TRIPLE}")
