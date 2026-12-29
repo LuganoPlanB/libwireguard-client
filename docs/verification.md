@@ -10,6 +10,176 @@ test ordinary app traffic. Finally, interrupt the connection and watch how
 the app recovers. Results cover the tested executables and configuration.
 Repeat with your own app before making a claim about all of its traffic.
 
+## Windows lifecycle qualification
+
+Run the owned loopback workload on a native x64 MSVC host with verified
+`deps.lock` archives and the pinned offline Go module proxy:
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File tests/windows/stress.Tests.ps1 `
+  -WorkDirectory 'C:\owned scratch\new-stress-run' `
+  -InputDirectory 'C:\owned scratch\verified-inputs' `
+  -GoProxyDirectory 'C:\owned scratch\verified-go-proxy'
+```
+
+The runner builds the complete SDK and separate test consumers for both static
+CRT configurations. Its test-only runtime object observes entry into real native
+waits; the SDK archive keeps the ordinary backend. It requires 1,000 generations
+with three observed pending DNS/TCP/UDP calls per inner family and engine mode,
+concurrent close/cancel, quota exhaustion/reuse and an allocation-failure sweep.
+Ten startup generations warm the runtime. Each measured generation must restore
+the exact handle and tracked C++ allocation counts within two seconds. Every
+remaining thread must belong to the warmed set, identified by both native ID and
+creation time, and the original main thread must remain present. Windows helper
+threads can retire after startup; a lower thread count cannot hide a new thread
+identity. The report retains the original set and actual final counts; it does
+not revise the baseline. Zero-time waits on synchronized thread handles establish
+liveness; process-query failures and unexpected wait results invalidate the
+measurement. Close plus waiter joins must finish within one second.
+Committed process-private
+memory has a separate 16 MiB regression ceiling over the warmed baseline.
+`PrivateUsage` measures committed pages, including native/CRT allocator arenas
+and thread runtime caches; it is not the glibc live-allocation measurement used
+by the Linux test. This conservative fixed allowance covers retained allocator
+commit across repeated native thread creation; it does not permit any extra
+live C++ allocation, handle or thread, and does not establish an exact vendor
+allocation or total-process memory bound. Baseline, sampled peaks, settled/final
+counts, thread identities and maximum close/settlement latencies remain in the
+sanitized Go JSON log. Each peak field is the largest of one sample per generation,
+taken with the three calls pending before the additional close/cancel actor is
+created. These independently collected fields are neither simultaneous nor
+continuous high-water measurements and can miss shorter or later peaks.
+
+The second consumer reuses `tests/stress/limits.cpp` and its C bridge. It fills
+the actual packet ring at 256/257, command storage at both its slot and byte
+boundaries, and the compiled vendor pool at 1024/1025 with reuse/free checks.
+A test-only lookup gate after real public resolver admission holds 32 lookups,
+requires call 33 to return RESOURCE, then releases/joins all calls and checks
+slot reuse and unchanged answer buffers. Private vendor references receive the
+same audited COFF transformation as the SDK's other contract consumers. Public
+UDP quota reuse waits up to two seconds for owner-thread PCB retirement; each
+intermediate RESOURCE must clear its output. Retirement attempts and elapsed
+time are reported, rather than assuming release synchronously retires a PCB.
+Successful retirement and settlement observations must also meet their deadlines.
+
+A deliberately retained event handle and a held thread with a new identity must
+be detected, released and joined. A separate pipe-controlled test observes a
+successful TCP exchange through an owned loopback datagram relay. The supervisor
+pauses forwarding under its send mutex before stopping/reaping the independent
+peer, so the client's numeric UDP tuple remains continuously bound. It requires
+actual dropped encrypted datagrams from the client's previously observed tuple
+after the peer has been reaped. Late peer packets have a separate count and
+cannot satisfy that check. It requires exactly TIMEOUT after the original 200 ms
+deadline and before one second, and explicit cancel/close within one second.
+Before cancellation, terminal status must remain OK; afterward it must show
+CLOSED and explicit cancellation. Unrelated errors and close failures fail.
+This establishes a controlled silent outage, separately from the native UDP
+probe's ICMP/socket-error cases; it does not claim a physical link fault.
+
+The supervisor restarts the peer on its original tuple and resumes forwarding
+before reopening through the unchanged relay tuple. Independent byte/hash
+receipts distinguish the before/after transfers. A retained historical datagram
+handle must reject send/receive before and after the fresh transfer, clear its
+outputs and leave its receive buffer unchanged. These checks cover handle and
+completion isolation, rather than a complete network replay observation.
+Synthetic keys travel only through private
+pipes. The tests change no routes, resolver, firewall or endpoint security state.
+These are lifecycle and local interoperability checks; Windows network egress
+observation remains a separate qualification gate.
+
+## Windows owned egress controls: partial evidence
+
+`tests/windows/egress.Tests.ps1` builds actual synthetic controls with MSVC in
+Debug and Release. Supply the same verified archives and offline Go proxy as
+the lifecycle runner. `-ControlsOnly` runs the controls without rebuilding the
+SDK; the default also builds the SDK and observes 34 protected workloads per
+configuration, including successful C17/C++ consumers, denied routes, failed
+inner DNS, missing resolver, wrong keys, stopped peer, cancellation and IPv6
+outer transport. Across both configurations the expected named Go identities
+are 26 controls, six alternate-send checks and 70 protected checks.
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File tests/windows/egress.Tests.ps1 `
+  -WorkDirectory 'C:\owned scratch\new-egress-run' `
+  -InputDirectory 'C:\owned scratch\verified-inputs' `
+  -GoProxyDirectory 'C:\owned scratch\verified-go-proxy'
+```
+
+The twelve controls perform direct TCP, UDP, classic synthetic DNS, child UDP,
+owned resolver-worker IPC and refused TCP connections, each over IPv4 and IPv6
+loopback. Every exchange has a fresh marker. Independent TCP/UDP/DNS sinks
+validate exact request bytes and return an echo or controlled NXDOMAIN response.
+Sanitized receipts retain family, source port, marker and byte/hash identity.
+No host resolver is called: the resolver worker is a test-owned child receiving
+a fixed request through anonymous pipes and sending to the synthetic DNS sink.
+It is a controlled delegation fixture, not the Windows shared DNS service.
+
+A native supervisor uses documented debug events for its own just-built image,
+controlled descendants and three fixed just-built sibling SDK consumer names.
+Sibling copies must match their producer hashes. It checks image identity before continuing
+process startup, observes creation/exit and waits for process retirement. Child
+handle inheritance uses an explicit standard-handle list. It does not attach
+to existing processes, read or write remote memory, patch code, or enable
+unfiltered/kernel tracing. Debug events establish process lifetime; independent
+ETW events establish the observed socket create/connect/close operations. Fixture
+send/IPC fields and independent receipts retain their separate provenance.
+
+The runner requires all selected identities with no skips and one sanitized
+report per workload. Native records retain PID, TID, QPC time, socket generation,
+return status, family/type/protocol and decoded numeric connect endpoint. Only
+the pinned version-zero create/connect/close layouts are decoded. Event bounds,
+per-thread API begin/end pairs, process lifetimes, PID filters, footer event counts,
+zero reported loss and cleanup must agree. Each protected consumer must have
+exactly one successfully connected, retired UDP socket to its supplied peer tuple,
+with no observed resolver activity or additional create/connect attempts.
+Independent peer receipts verify the successful payloads and failure fixtures.
+Altered copies of actual records must reject missing create/close/filter/footer
+correlations, loss, off-peer endpoint/type changes and resolver activity.
+
+`qualification.json` always records `qualification: false` and the outstanding
+network/OS-resolver observation gaps. Two real alternate-send controls connect
+a UDP socket to one owned tuple, then use `sendto` to a different owned sink.
+They require an independent receipt at that alternate sink while the native
+provider still reports the original connect tuple. This demonstrates that
+connect-only policy checks cannot certify every destination. No send provider
+or kernel observer with proven safe scope is available in this test path.
+`-RequireQualification` fails after saving
+the partial evidence, even when every control and functional case succeeds.
+An exit-zero control run is not Windows egress qualification. No persistent
+provider, resolver, route, firewall, privilege or endpoint security setting is changed;
+no non-loopback traffic or unrelated-process data is collected.
+
+`tests/windows/etw-probe.Tests.ps1` retains a single-configuration controls-only
+entry point for diagnosis. Both runners require existing session-control rights
+and verify the installed provider-name/GUID mapping once. The native observer
+uses pinned GUIDs directly and enables only the user-mode Winsock-Sockets,
+Winsock-NameResolution and DNS-Client providers. Each enable carries a nonempty
+PID filter before the debugger continues an owned process's creation event.
+Each process has a separate session whose single-PID filter is never changed;
+empty sessions and consumers are prepared before launching the debug chain,
+with no enabled providers during that setup. Only synchronous PID-scoped enable
+runs at a creation barrier, so slow session setup cannot block the debug pump
+or consume a paused child's operational deadline. Parent sessions remain active
+when a child starts. All sessions stop and drain
+only after every owned process has exited and fully retired, so disabling does
+not synchronously call a debug-paused provider. Disable requests are asynchronous;
+activation remains synchronous and must succeed before process continuation.
+PID filters enable providers only in processes already present at that call;
+they do not automatically enable a later process reusing a PID. No AFD/kernel
+or shared-service provider is enabled.
+Only selected socket fields and schema metadata are retained; packet contents,
+query strings and other provider payload fields are omitted. No host resolver
+query is deliberately generated, so positive caller-resolver detection remains
+unverified; DNS provider presence or initialization records cannot close that gap.
+UDP/DNS sinks have a bounded 30-second startup allowance while
+provider activation precedes workload execution. It requires zero reported loss
+and successful stop/drain. Sanitized QPC phase stamps and durations distinguish
+session start, consumer open/start and cleanup; native
+network and child-operation deadlines remain unchanged. The probe
+does not establish complete per-send coverage, caller DNS controls or
+protected-client egress qualification. It writes sanitized reports and always
+retains `qualification: false`.
+
 ## Prepare the guest
 
 Preparation requires separately authorized downloads. `prepare_lab.py` downloads
