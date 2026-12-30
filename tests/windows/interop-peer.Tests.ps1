@@ -13,7 +13,7 @@ if(-not [IO.Path]::IsPathFullyQualified($WorkDirectory) -or (Test-Path $WorkDire
     throw 'WorkDirectory must be an absolute new owned scratch directory'
 }
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$go=(Get-Command go.exe -CommandType Application -ErrorAction Stop).Source
+$go=(Get-Command go.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $proxy=(Resolve-Path $GoProxyDirectory -ErrorAction Stop).Path
 $null=New-Item -ItemType Directory -Path $WorkDirectory
 $checks=[Collections.Generic.List[object]]::new()

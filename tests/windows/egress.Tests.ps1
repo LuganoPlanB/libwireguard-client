@@ -15,7 +15,7 @@ if(-not [IO.Path]::IsPathFullyQualified($WorkDirectory) -or (Test-Path $WorkDire
 }
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $environment=Initialize-WgcWindowsEnvironment
-$go=(Get-Command go.exe -CommandType Application -ErrorAction Stop).Source
+$go=(Get-Command go.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $proxy=(Resolve-Path $GoProxyDirectory -ErrorAction Stop).Path
 $null=New-Item -ItemType Directory -Path $WorkDirectory
 . (Join-Path $PSScriptRoot 'egress/Providers.ps1')

@@ -18,7 +18,7 @@ Import-Module (Join-Path $root 'ci/windows/Environment.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'CoffInspection.psm1') -Force
 Add-Type -Path (Join-Path $root 'cmake/windows/CoffPackage.cs')
 $environment=Initialize-WgcWindowsEnvironment
-$go=(Get-Command go.exe -CommandType Application -ErrorAction Stop).Source
+$go=(Get-Command go.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $proxy=(Resolve-Path -LiteralPath $GoProxyDirectory).Path
 $null=New-Item -ItemType Directory -Path $WorkDirectory
 $environment | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $WorkDirectory 'environment.json')
