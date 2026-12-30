@@ -33,7 +33,7 @@ The `prepare` job resolves the [latest dyne.org/musl SDK release](https://github
 once. All four builds use that tag through [dyne/musl-action](https://github.com/dyne/musl-action).
 The Linux archive records the tag in `build.txt`. See the
 [dyne.org/musl SDK](https://dyne.org/musl) for toolchain details and the
-[rebuild instructions](sdk.md#rebuild-from-the-client-archive) for matching a specific release.
+[rebuild instructions](maintenance.md#rebuild-from-the-client-archive) for matching a specific release.
 
 `ci/release.py verify` reads both archives without extracting them. It rejects
 unsafe paths, links, duplicate members, incomplete checksum inventories,
@@ -118,7 +118,7 @@ No live release, tag creation or upload is part of local verification.
 2. Run Debug, Release, portability and testing-disabled builds. Check
    cancellation, deadlines and denied routes with both backends. Inspect
    the production archive for test symbols and unexpected network calls.
-3. [Move the SDK and test consumers](sdk.md#test-a-relocated-sdk). Verify
+3. [Move the SDK and test consumers](maintenance.md#test-a-relocated-sdk). Verify
    `SHA256SUMS`, licenses and the SBOM. Scan artifacts for credentials.
 4. Test the exact binaries against an [independent peer](peer.md). Repeat
    [egress](verification.md) and [stress tests](limits.md). Keep commands,

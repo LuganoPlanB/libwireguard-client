@@ -1,49 +1,26 @@
 # libwireguard-client
 
-Tunnel an app's TCP, UDP and DNS traffic through one WireGuard peer on
-Linux and experimental Windows x64. No root privileges, TUN device or host
-route changes are needed.
+Send TCP, UDP and DNS traffic from your C or C++ app through one WireGuard
+peer. Only calls through this library use the tunnel. Other sockets keep
+their usual routes. You need no root privileges, TUN device or route changes.
 
-Only calls through the SDK use the tunnel. Other sockets keep their
-usual routes. Denied destinations never fall back to the host network.
+**Experimental.** An [external engine audit](docs/release-audit.md) is still required.
 
-**Experimental.** An external engine audit is still [required](docs/release-audit.md).
+## Add it to your app
 
-## Download the SDK
+1. Download a [client prerelease](https://github.com/LuganoPlanB/libwireguard-client/releases).
+   Choose the Linux archive for static x86-64, AArch64, ARMv7 hard-float or
+   RISC-V 64 builds, or the Windows x64 zip for MSVC Release `/MT`.
+2. [Link the SDK](docs/sdk.md) and include `wireguard_client.h`. For static
+   Linux builds, get the [dyne.org/musl SDK](https://dyne.org/musl)
+   [for your target](docs/sdk.md#dyneorgmusl-sdk).
+3. [Open a tunnel and connect by name](docs/start.md). Route DNS, retries
+   and redirects through the same tunnel. Never fall back to host sockets.
 
-Choose an asset from the [latest client prereleases](https://github.com/LuganoPlanB/libwireguard-client/releases).
-
-| App target | Download | Guide |
-| --- | --- | --- |
-| Static Linux app on x86-64, AArch64, ARMv7 hard-float or RISC-V 64 | `libwireguard-client-VERSION-linux.tar.xz` | [Choose an ABI and link your app](docs/sdk.md#dyneorgmusl-sdk) |
-| Windows x64 with MSVC | `libwireguard-client-VERSION-windows-x64.zip` | [Install and link the Windows SDK](docs/sdk.md#windows-x64-sdk) |
-
-The Linux archive contains all four builds made with the
-[dyne.org/musl SDK](https://dyne.org/musl), plus examples, docs and source.
-Get the [latest Dyne toolchains](https://github.com/dyne/musl/releases/latest)
-to build a new app, or [rebuild a release](docs/sdk.md#rebuild-from-the-client-archive)
-with the toolchain version recorded in its `build.txt`.
-
-## Build natively on Linux x86-64 with glibc
-
-Put the three archives from `deps.lock` in a separate directory.
-Build offline from the repository root.
-
-```sh
-cmake -S . -B /absolute/scratch/release -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-  -DWGC_INPUT_DIR=/absolute/verified-archives
-cmake --build /absolute/scratch/release --parallel 4
-cmake --install /absolute/scratch/release --prefix /absolute/SDK
-```
-
-## Connect your app
-
-[Link the SDK](docs/sdk.md), include `wireguard_client.h` and
-[configure the tunnel](docs/api.md). Follow the [C, C++ and TLS examples](docs/integration.md)
-to replace socket calls, then [check for leaks](docs/verification.md).
-
-See [resource limits](docs/limits.md) and [porting](docs/porting.md).
+See the [API reference](https://plan-b.foundation/libwireguard-client/),
+[C API guide](docs/api.md), [TCP, UDP and TLS examples](docs/integration.md)
+and [resource limits](docs/limits.md). For source builds and tests, see the
+[maintainer guide](docs/maintenance.md).
 
 ## License
 

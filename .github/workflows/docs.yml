@@ -1,0 +1,63 @@
+name: API documentation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Doxygen 1.17.0
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o doxygen.tar.gz https://github.com/doxygen/doxygen/releases/download/Release_1_17_0/doxygen-1.17.0.linux.bin.tar.gz
+          echo "75419ef4f446fc1c24ef12514b574e66e898ee6f527c6ae2ad84f91a905823c2  doxygen.tar.gz" | sha256sum --check
+          tar -xzf doxygen.tar.gz
+          echo "$RUNNER_TEMP/doxygen-1.17.0/bin" >> "$GITHUB_PATH"
+      - name: Generate and verify public API documentation
+        run: |
+          doxygen Doxyfile
+          python3 - <<'PYTHON'
+          import re
+          from pathlib import Path
+          site = Path("out-docs/html")
+          header = Path("include/wireguard_client.h").read_text()
+          api = (site / "wireguard__client_8h.html").read_text()
+          names = set(re.findall(r"^(?:wgc_error|void) (wgc_\w+)\(", header, re.M))
+          rendered = set(re.findall(r">(wgc_\w+)\(\)</h2>", api))
+          if not names or names != rendered:
+              raise SystemExit(f"API reference mismatch {names ^ rendered}")
+          example, = re.findall(r"```c\n(.*?)```", Path("docs/start.md").read_text(), re.S)
+          Path("out-docs/example.c").write_text(example)
+          PYTHON
+          gcc -std=c17 -Wall -Wextra -Werror -Iinclude -fsyntax-only out-docs/example.c
+          g++ -std=c++20 -Wall -Wextra -Werror -Iinclude -fsyntax-only out-docs/example.c
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: out-docs/html
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    concurrency: github-pages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
