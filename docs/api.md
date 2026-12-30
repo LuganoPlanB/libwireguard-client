@@ -1,7 +1,7 @@
 # C API guide
 
-Include `wireguard_client.h` from C17 or C++20. On Linux x86_64 you can open
-one tunnel per process, then use it for TCP, connected UDP and DNS. Start
+Include `wireguard_client.h` from C17 or C++20. Open one tunnel per
+process for TCP, connected UDP and DNS. Start
 with [configuration](#validation-and-owned-configuration) and the
 [ownership example](#ownership-example). See [dependencies](dependencies.md)
 for release restrictions.

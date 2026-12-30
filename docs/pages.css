@@ -1,0 +1,20 @@
+html {
+  --font-family-normal: system-ui, sans-serif;
+  --font-family-monospace: Consolas, monospace;
+}
+#titlearea {
+  background: #082952;
+  color: white;
+  border-bottom: 4px solid;
+  border-image: linear-gradient(90deg, #ffb604, #ff5db1, #7468ff, #23f5ff) 1;
+}
+#projectnumber { color: #23f5ff; }
+#projectname { font-weight: bold; }
+#projectbrief { color: #d7ecff; }
+#titlearea table, #main-menu, #doc-content {
+  width: min(1120px, 94%);
+  margin-inline: auto;
+}
+#projectalign { padding-block: 1rem; }
+.contents p, .contents li { font-size: 1rem; line-height: 1.6; max-width: 76ch; }
+div.fragment { padding: .6rem; overflow-x: auto; }
