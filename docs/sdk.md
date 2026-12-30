@@ -4,42 +4,110 @@ Use a separate install prefix for each ABI and build configuration. You can
 move the whole directory, even to a path with spaces. Set `SDK` to that path.
 For build instructions, see the [README](../README.md).
 
-The archive bundles noisetun, lwIP and libsodium. Link with the C++ driver
-and `-pthread`. System dependencies include libc, libstdc++, the compiler
-runtime and threading. You may also see libm, librt and the glibc ELF loader.
+For [Windows x64](#windows-x64-sdk), use the MSVC package. The instructions
+below cover static cross-builds and native Linux builds.
 
-## Linux musl archive
+<a id="linux-musl-archive"></a>
 
-Extract the Linux release and run `sha256sum -c SHA256SUMS` at its root.
-Set `SDK` to the directory matching your app.
+## dyne.org/musl SDK
 
-| Directory | Target |
-| --- | --- |
-| `x86_64` | x86-64 |
-| `arm_64` | AArch64 |
-| `arm_hf` | ARMv7-A hard-float with VFP |
-| `riscv_64` | 64-bit RISC-V |
+The [dyne.org/musl SDK](https://dyne.org/musl) provides the C and C++
+cross-compilers. The [libwireguard-client prereleases](https://github.com/LuganoPlanB/libwireguard-client/releases)
+provide the prebuilt client library, headers and examples. If GitHub returns
+404, sign in with an account that has access to the repository. Download
+`libwireguard-client-VERSION-linux.tar.xz` once for all four targets.
 
-Each directory contains the static library, headers, package metadata and
-two fully static lab examples in `bin/`. Use the matching Dyne musl C and C++
-compilers and pass `-static` at the final link. For ARM hard-float also pass
-`-march=armv7-a+fp`. Keep glibc and musl objects separate.
+### Choose the target ABI
 
-The archive records the Dyne version in `build.txt`. To rebuild, enter
-`source/`, put the matching compiler tools on PATH and set `CC` and `CXX`
-to their absolute paths. For example, with the AArch64 toolchain:
+Choose the directory for the machine that will **run** your app. The compiler
+itself runs on an x86-64 Linux host. Each target directory includes
+`lib/libwireguard-client.a`, `include/wireguard_client.h`, package metadata
+and two fully static examples in `bin/`.
+
+| Client directory | App target | Latest toolchain download | Compiler prefix |
+| --- | --- | --- | --- |
+| `x86_64` | x86-64 | [`dyne-gcc-musl-x86_64.tar.xz`](https://github.com/dyne/musl/releases/latest/download/dyne-gcc-musl-x86_64.tar.xz) | `x86_64-linux-musl` |
+| `arm_64` | AArch64 | [`dyne-gcc-musl-arm_64.tar.xz`](https://github.com/dyne/musl/releases/latest/download/dyne-gcc-musl-arm_64.tar.xz) | `aarch64-linux-musl` |
+| `arm_hf` | ARMv7-A hard-float | [`dyne-gcc-musl-arm_hf.tar.xz`](https://github.com/dyne/musl/releases/latest/download/dyne-gcc-musl-arm_hf.tar.xz) | `arm-linux-musleabihf` |
+| `riscv_64` | 64-bit RISC-V | [`dyne-gcc-musl-riscv_64.tar.xz`](https://github.com/dyne/musl/releases/latest/download/dyne-gcc-musl-riscv_64.tar.xz) | `riscv64-linux-musl` |
+
+The table links to the [latest toolchain release](https://github.com/dyne/musl/releases/latest).
+Get its [SHA256SUMS.txt](https://github.com/dyne/musl/releases/latest/download/SHA256SUMS.txt)
+or browse [Dyne’s download directory](https://files.dyne.org/?dir=musl).
+See [dyne/musl](https://github.com/dyne/musl) for the compiler build recipes.
+
+To match a client release, read the toolchain tag in its `build.txt` and
+download that version from the [Dyne release history](https://github.com/dyne/musl/releases).
+The client and toolchain use separate version numbers.
+
+### Link a static AArch64 app
+
+This Bash example uses [client 0.2.0](https://github.com/LuganoPlanB/libwireguard-client/releases/tag/v0.2.0) and the
+[dyne.org/musl SDK v4.1.0](https://github.com/dyne/musl/releases/tag/v4.1.0).
+Place the [client archive](https://github.com/LuganoPlanB/libwireguard-client/releases/download/v0.2.0/libwireguard-client-0.2.0-linux.tar.xz),
+[AArch64 toolchain](https://github.com/dyne/musl/releases/download/v4.1.0/dyne-gcc-musl-arm_64.tar.xz)
+and [toolchain checksums](https://github.com/dyne/musl/releases/download/v4.1.0/SHA256SUMS.txt)
+in a new directory. Run the commands there. Extract each toolchain separately
+because the archives share the same `dyne/` paths.
 
 ```sh
-export WGC_INPUT_DIR="$PWD/inputs"
-bash ci/musl.sh arm_64 /absolute/scratch/build /absolute/scratch/sdk
+set -eu
+export WGC_VERSION=0.2.0
+client="$PWD/libwireguard-client-$WGC_VERSION-linux"
+tar -xf "$client.tar.xz"
+(cd "$client" && sha256sum --quiet -c SHA256SUMS)
+cat "$client/build.txt"
+
+grep '  dyne-gcc-musl-arm_64.tar.xz$' SHA256SUMS.txt | sha256sum -c -
+tar -xf dyne-gcc-musl-arm_64.tar.xz
+export PATH="$PWD/dyne/gcc-musl/bin:$PATH"
+export CC="$PWD/dyne/gcc-musl/bin/aarch64-linux-musl-gcc"
+export CXX="$PWD/dyne/gcc-musl/bin/aarch64-linux-musl-g++"
+export SDK="$client/arm_64"
 ```
 
-Set `WGC_VERSION` to the release version without the leading `v` to match
-the published metadata.
+Save your C17 source as `main.c` in the same directory. Compile it with
+the C compiler and link with the C++ driver.
+The client bundles noisetun, lwIP and libsodium. Keep glibc objects out of
+this build. For `arm_hf`, use the matching row above and add
+`-march=armv7-a+fp` to both commands.
+
+```sh
+"$CC" -std=c17 -I"$SDK/include" -c main.c -o main.o
+"$CXX" -static main.o "$SDK/lib/libwireguard-client.a" -pthread -o my_client
+readelf -h my_client | grep Machine
+```
+
+Expect `AArch64` for this example. Check `readelf -l -d my_client` for the
+absence of both `INTERP` and `NEEDED` entries. Run the app on the target
+machine to verify its behavior.
+
+### Rebuild from the client archive
+
+The Linux archive includes the matching source and pinned inputs. With the
+variables above still set, use CMake 3.20 or newer, Ninja, Bash and `readelf`
+to rebuild offline. Keep the new install separate from the downloaded SDK.
+
+```sh
+scratch=$(mktemp -d)
+(
+  cd "$client/source"
+  export WGC_INPUT_DIR="$PWD/inputs"
+  bash ci/musl.sh arm_64 "$scratch/build" "$scratch/sdk"
+)
+```
+
+The script verifies the target machine and static linkage of `portable-c17`
+and `portable-client`, then checks the installed files against their manifest.
+Set `SDK="$scratch/sdk"` to link your app against the rebuilt library.
+For CI, see [dyne/musl-action](https://github.com/dyne/musl-action) and
+[how the release workflow selects one toolchain version](release.md#automated-prereleases).
 
 ## CMake
 
-For CMake, enable both C and CXX in the consuming project:
+For a native Linux build, system dependencies include libc, libstdc++, the
+compiler runtime and threading. You may also see libm, librt and the glibc
+ELF loader. Enable both C and CXX in the consuming project.
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
@@ -98,7 +166,7 @@ those flags to the caller.
 | --- | --- |
 | Linux x86_64, GCC 14.2.0, glibc 2.41 | Prior native Debug/Release suites; relocated SDK lane required for each candidate |
 | Linux x86_64, Clang 19.1.7, glibc 2.41 | Prior native diagnostics and sanitizer lanes; relocated SDK lane required for each candidate |
-| Linux musl, four targets above | Cross-build, machine type and static linkage checks only |
+| [dyne.org/musl SDK](https://dyne.org/musl), four targets above | Cross-build, machine type and static linkage checks only |
 | Windows x64, native MSVC | Experimental; see the Windows SDK section and candidate-specific native evidence |
 | Apple, Android or another ABI | Unsupported; native port and peer/egress qualification required |
 

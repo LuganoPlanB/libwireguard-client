@@ -9,17 +9,22 @@ usual routes. Denied destinations never fall back to the host network.
 
 **Experimental.** An external engine audit is still [required](docs/release-audit.md).
 
-## Download the Linux SDK
+## Download the SDK
 
-Each [prerelease](https://github.com/LuganoPlanB/libwireguard-client/releases)
-contains one archive with four [static musl SDKs](docs/sdk.md#linux-musl-archive),
-examples, docs and source. Native tests run on x86_64 with glibc.
+Choose an asset from the [latest client prereleases](https://github.com/LuganoPlanB/libwireguard-client/releases).
 
-## Build the SDK
+| App target | Download | Guide |
+| --- | --- | --- |
+| Static Linux app on x86-64, AArch64, ARMv7 hard-float or RISC-V 64 | `libwireguard-client-VERSION-linux.tar.xz` | [Choose an ABI and link your app](docs/sdk.md#dyneorgmusl-sdk) |
+| Windows x64 with MSVC | `libwireguard-client-VERSION-windows-x64.zip` | [Install and link the Windows SDK](docs/sdk.md#windows-x64-sdk) |
 
-For native MSVC x64 builds, static CRT requirements and Windows packaging,
-see [the Windows SDK guide](docs/sdk.md#windows-x64-sdk). Windows system DLLs
-remain required. Linux release downloads retain the layout below.
+The Linux archive contains all four builds made with the
+[dyne.org/musl SDK](https://dyne.org/musl), plus examples, docs and source.
+Get the [latest Dyne toolchains](https://github.com/dyne/musl/releases/latest)
+to build a new app, or [rebuild a release](docs/sdk.md#rebuild-from-the-client-archive)
+with the toolchain version recorded in its `build.txt`.
+
+## Build natively on Linux x86-64 with glibc
 
 Put the three archives from `deps.lock` in a separate directory.
 Build offline from the repository root.

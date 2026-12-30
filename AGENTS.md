@@ -7,8 +7,9 @@ headers and test fixtures.
 
 ## Check the fit
 
-- Native tests cover Linux x86_64 with glibc. For a static Linux app, match
-  the [musl SDK](docs/sdk.md#linux-musl-archive) to the target ABI. Read the
+- Native Linux tests cover x86_64 with glibc. For a static Linux app,
+  [match the client library to the target ABI](docs/sdk.md#dyneorgmusl-sdk)
+  and use the [dyne.org/musl SDK](https://dyne.org/musl). Read the
   [release assessment](docs/release-audit.md) before proposing a deployment.
 - The experimental Windows x64 SDK uses native MSVC and a separate prefix for
   Release `/MT` and Debug `/MTd`. Set `CMAKE_MSVC_RUNTIME_LIBRARY` before
