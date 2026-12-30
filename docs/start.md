@@ -1,8 +1,12 @@
 # Connect your app through WireGuard
 
-Only calls through wireguard_client.h use the tunnel. Other sockets and host
-DNS calls keep their usual routes. The library is experimental and still
-needs an external engine audit.
+<div class="intro">
+<div class="kicker">LINUX + WINDOWS &nbsp; / &nbsp; C ABI 1</div>
+<div class="headline">Tunnel traffic from your app</div>
+<div>Only calls through wireguard_client.h use the tunnel. Other sockets and host DNS calls keep their usual routes.</div>
+</div>
+
+The library is experimental and still needs an external engine audit.
 
 ## Link the library
 

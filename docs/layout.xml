@@ -3,9 +3,9 @@
     <tab type="mainpage" title="Get started"/>
     <tab type="user" title="Functions and errors" url="@ref wireguard_client.h"/>
     <tab type="classlist" title="Data structures"/>
+    <tab type="user" title="GitHub" url="https://github.com/LuganoPlanB/libwireguard-client"/>
   </navindex>
   <file>
-    <briefdescription/>
     <detaileddescription/>
     <memberdecl>
       <membergroups/>

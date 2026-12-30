@@ -19,3 +19,5 @@ TIMESTAMP              = NO
 IGNORE_PREFIX          = wgc_ WGC_
 LAYOUT_FILE            = docs/layout.xml
 VERBATIM_HEADERS       = NO
+PROJECT_LOGO           = docs/planb.svg
+HTML_FOOTER            = docs/footer.html

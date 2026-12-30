@@ -1,20 +1,133 @@
+/* Adapted from LuganoPlanB/libffssw docs/api/planb.css and planb.svg. */
 html {
-  --font-family-normal: system-ui, sans-serif;
+  --ink: #030b20;
+  --night: #082952;
+  --link: #1756a0;
+  --sky: #f3f9ff;
+  --rule: #d3e6f8;
+  --spectrum: linear-gradient(90deg, #ffb604, #ff5db1 28%, #7468ff 58%, #23f5ff);
+  --page-font: Inter, "Segoe UI", Arial, sans-serif;
+  --font-family-normal: var(--page-font);
   --font-family-monospace: Consolas, monospace;
 }
+body, table, div, p, dl, li { font-family: var(--page-font); }
+body, table, p, dl, li { font-size: 16px; line-height: 1.65; }
+body { color: var(--ink); background: #fffefa; }
 #titlearea {
-  background: #082952;
   color: white;
-  border-bottom: 4px solid;
-  border-image: linear-gradient(90deg, #ffb604, #ff5db1, #7468ff, #23f5ff) 1;
+  background: var(--night);
+  border: none;
+  padding: 0;
 }
-#projectnumber { color: #23f5ff; }
-#projectname { font-weight: bold; }
-#projectbrief { color: #d7ecff; }
+#titlearea::after { content: ""; display: block; height: 4px; background: var(--spectrum); }
 #titlearea table, #main-menu, #doc-content {
-  width: min(1120px, 94%);
+  width: min(1120px, 92%);
   margin-inline: auto;
 }
-#projectalign { padding-block: 1rem; }
-.contents p, .contents li { font-size: 1rem; line-height: 1.6; max-width: 76ch; }
-div.fragment { padding: .6rem; overflow-x: auto; }
+#projectrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 22px 0;
+  gap: 20px;
+}
+#projectalign, #projectlogo { padding: 0; }
+#projectlogo { order: 2; }
+#projectlogo img { width: clamp(110px, 21vw, 188px); height: auto; display: block; }
+#projectname { font: 700 32px/1.2 var(--page-font); letter-spacing: -.02em; color: white; }
+#projectnumber, .kicker {
+  font: bold 12px/1.6 Consolas, monospace;
+  letter-spacing: .1em;
+}
+#projectnumber { color: #23f5ff; margin-left: .6rem; }
+#projectbrief { font: 15px/1.6 var(--page-font); color: #d7ecff; }
+#main-nav, .sm-dox, .sm-dox a, .sm-dox a:visited {
+  background: white; color: var(--night); text-shadow: none; box-shadow: none;
+}
+#main-nav { border-bottom: 1px solid var(--rule); }
+.sm-dox a:hover, .sm-dox a.highlighted { background: var(--sky); color: var(--link); }
+#MSearchBox { background: var(--sky); border: 1px solid var(--rule); }
+#doc-content { padding-bottom: 36px; }
+div.contents { margin: 0; }
+div.header { background: none; border: 0; padding: 22px 0 0; }
+div.headertitle, div.title { padding: 0; margin: 0; }
+div.title, h1, h2, h2.groupheader { font-weight: 720; color: var(--night); letter-spacing: -.025em; }
+div.title { font-size: 30px; line-height: 1.25; overflow-wrap: anywhere; }
+#doc-content:has(.intro) div.header { display: none; }
+.intro {
+  background: radial-gradient(ellipse at top right, #b6faff, transparent 38%),
+              radial-gradient(ellipse at bottom right, #eadcff, transparent 53%), var(--sky);
+  padding: clamp(24px, 4vw, 50px);
+  border: 1px solid var(--rule);
+  border-radius: 20px;
+  margin: 30px 0;
+}
+.kicker { color: var(--link); }
+.intro > div:last-child { font-size: 16px; line-height: 1.65; }
+.headline { font-size: clamp(30px, 5vw, 54px); line-height: 1.1; color: var(--night);
+            font-weight: 700; letter-spacing: -.035em; margin: .25em 0; }
+h1.doxsection, h2.groupheader { margin: 1.4em 0 .6em; font-size: 24px; }
+a, a:visited, a.el, a.el:visited { color: var(--link); }
+a:hover { text-decoration: underline; }
+a:focus-visible { outline: 3px solid #7468ff; outline-offset: 3px; }
+li { margin-block: .4em; }
+.sm li { margin: 0; }
+div.fragment, .memproto, .memdoc, h2.memtitle {
+  background: var(--sky); border: 1px solid var(--rule); box-shadow: none;
+}
+div.fragment { padding: 16px; border-radius: 12px; overflow-x: auto; }
+div.line, div.line *, code, .memname, .memname td { font-family: Consolas, monospace; }
+div.line { font-size: 14px; line-height: 1.55; }
+.memdoc { background: white; border-radius: 0 0 12px 12px; padding: 16px; }
+.memproto { color: var(--night); overflow-x: auto; }
+.memitem { box-shadow: none; }
+h2.memtitle { font-size: 18px; border-radius: 10px 10px 0 0; }
+@media (max-width: 700px) {
+  #projectbrief { display: none; }
+  #projectname { font-size: 24px; }
+  #projectnumber { display: block; margin-left: -.6em; }
+  #main-menu { width: 100%; }
+  .memberdecls, .fieldtable { display: block; overflow-x: auto; }
+  .contents { overflow-wrap: anywhere; }
+  div.summary { float: none; width: auto; margin: 0 0 10px; text-align: left; }
+  .memberdecls td { font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
+  .memberdecls .memItemLeft, .memberdecls .memItemRight { display: block; text-align: left; padding-inline: 8px; }
+  .memberdecls tr[class^="memitem"] { display: grid; }
+  .memberdecls .mdescLeft { display: none; }
+}
+
+.project-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem 1.4rem;
+  align-items: baseline;
+  position: relative;
+  margin-top: 3rem;
+  padding: 1.5rem 0 0;
+  color: var(--night);
+  font-size: 14px;
+}
+.project-footer::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--spectrum);
+}
+.project-footer span { margin-right: auto; }
+.project-footer a, #main-menu a[href="https://github.com/LuganoPlanB/libwireguard-client"] {
+  font-weight: 650;
+  color: var(--link);
+}
+
+/* Keep code and prototypes intact. Only their containers scroll. */
+div.line { white-space: pre; word-break: normal; overflow-wrap: normal; text-indent: 0; padding-left: 0; }
+.memname td { white-space: nowrap; }
+h1.doxsection, h2.groupheader { line-height: 1.25; }
+#projectnumber { white-space: nowrap; }
+@media (max-width: 520px) {
+  #projectrow { flex-wrap: wrap; gap: 12px; padding-block: 16px; }
+  #projectname { font-size: clamp(18px, 5.3vw, 24px); }
+  #projectlogo img { width: 96px; }
+  .headline { text-wrap: balance; font-size: clamp(26px, 7vw, 32px); }
+}
