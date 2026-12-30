@@ -323,6 +323,66 @@ class PublisherTests(unittest.TestCase):
         self.manifest = dict(schema=1, candidate='a' * 40, version='0.1.0', assets=[dict(name=name,
             bytes=(self.artifacts / name).stat().st_size, sha256=release.digest_file(self.artifacts / name)) for name in names])
         self.remote = FakeGitHub(self.manifest)
+        self.sleep = self.enterContext(mock.patch.object(release.time, 'sleep'))
+
+    def test_delayed_visibility_only_repeats_reads(self):
+        state = self.remote.state
+        previous = state('v0.1.0')
+        seen = 0
+
+        def delayed(tag):
+            nonlocal previous, seen
+            current = state(tag)
+            if len(self.remote.actions) != seen:
+                seen = len(self.remote.actions)
+                stale, previous = previous, current
+                return stale
+            return current
+
+        with mock.patch.object(self.remote, 'state', side_effect=delayed):
+            result = release.execute(self.manifest, self.artifacts, self.remote)
+        self.assertEqual(result['status'], 'already-published')
+        self.assertEqual(self.sleep.call_count, 4)
+        self.assertEqual(self.remote.actions, ['create'] + ['upload:' + a['name'] for a in self.manifest['assets']] + ['publish'])
+
+    def test_main_advances_while_waiting_for_created_draft(self):
+        absent = copy.deepcopy(self.remote.current)
+        state = self.remote.state
+
+        def delayed(tag):
+            if self.remote.actions and not self.sleep.called:
+                return absent
+            return state(tag)
+
+        self.sleep.side_effect = lambda _: self.remote.current.update(main='b' * 40)
+        with mock.patch.object(self.remote, 'state', side_effect=delayed):
+            result = release.execute(self.manifest, self.artifacts, self.remote)
+        self.assertEqual(result['status'], 'superseded')
+        self.assertEqual(self.remote.actions, ['create'])
+
+    def test_published_release_can_precede_tag_visibility(self):
+        self.complete_draft()
+        state = self.remote.state
+
+        def delayed(tag):
+            current = state(tag)
+            if not current['release']['draft'] and not self.sleep.called:
+                current['tag'] = None
+            return current
+
+        with mock.patch.object(self.remote, 'state', side_effect=delayed):
+            result = release.execute(self.manifest, self.artifacts, self.remote)
+        self.assertEqual(result['status'], 'already-published')
+        self.assertEqual(self.remote.actions, ['publish'])
+        self.sleep.assert_called_once_with(1)
+
+    def test_api_error_during_visibility_wait_stops_writes(self):
+        absent = copy.deepcopy(self.remote.current)
+        with mock.patch.object(self.remote, 'state', side_effect=[absent, absent, release.Refusal('API failed')]):
+            with self.assertRaisesRegex(release.Refusal, 'API failed'):
+                release.execute(self.manifest, self.artifacts, self.remote)
+        self.assertEqual(self.remote.actions, ['create'])
+        self.sleep.assert_called_once_with(1)
 
     def test_initial_publication_and_idempotent_rerun(self):
         self.assertEqual(release.execute(self.manifest, self.artifacts, self.remote)['status'], 'already-published')
@@ -423,6 +483,7 @@ class PublisherTests(unittest.TestCase):
             with self.assertRaisesRegex(release.Refusal, 'release vanished'):
                 release.execute(self.manifest, self.artifacts, self.remote)
         self.assertEqual(self.remote.actions, ['create'])
+        self.assertEqual(self.sleep.call_args_list, [mock.call(n) for n in (1, 2, 4, 8)])
 
     def test_create_receipt_requires_positive_id(self):
         for value in (None, 0, -1, True):
@@ -440,6 +501,7 @@ class PublisherTests(unittest.TestCase):
             with self.assertRaisesRegex(release.Refusal, 'release vanished or identity changed'):
                 release.execute(self.manifest, self.artifacts, self.remote)
         self.assertEqual(self.remote.actions, ['create'])
+        self.sleep.assert_not_called()
 
     def test_stale_post_upload_read_does_not_repeat_upload(self):
         self.remote.create(self.manifest)
