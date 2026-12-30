@@ -405,7 +405,12 @@ void wrong_key_case(Fixture& f, bool wrong = true) {
     if (wrong) { std::memset(f.values.peer_key, 0, 32); f.values.peer_key[0] = 9; }
     Tunnel tunnel; require(wgc_open(&f.values.config, &tunnel.value) == WGC_OK, "wrong peer is locally valid");
     Datagram flow; const auto remote = endpoint(); require(wgc_udp_open(tunnel.value, &remote, &flow.value) == WGC_OK, "wrong-peer flow");
-    unsigned char byte = 17; require(wgc_udp_send(flow.value, &byte, 1, 0) == WGC_OK, "wrong peer accepts local UDP queue");
+    // A worker can briefly hold the queue lock. This case needs an accepted
+    // message to test peer silence, so give local admission a bounded wait.
+    unsigned char byte = 17;
+    const auto sent = wgc_udp_send(flow.value, &byte, 1, 1'000'000'000);
+    if (sent != WGC_OK) std::fprintf(stderr, "negative peer UDP send=%d\n", static_cast<int>(sent));
+    require(sent == WGC_OK, "negative peer accepts local UDP queue");
     std::size_t count = 99; wgc_endpoint source{};
     require(wgc_udp_recv(flow.value, &byte, 1, &count, &source, 100000000) == WGC_TIMEOUT && count == 0 && byte == 17, "unauthenticated peer publishes no data");
     wgc_stream* stream = reinterpret_cast<wgc_stream*>(1);
