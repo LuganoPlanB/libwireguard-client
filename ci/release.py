@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import time
 from urllib.parse import quote
 import zipfile
 
@@ -353,6 +354,30 @@ class GitHub:
         return self.api('releases/' + str(release_id), dict(draft=False, prerelease=True))
 
 
+def observe(remote, tag, candidate, release_id, pinned_assets, published):
+    """Wait only for a successful write to become visible. Never replay it."""
+    for delay in (0, 1, 2, 4, 8):
+        if delay:
+            time.sleep(delay)
+        state = remote.state(tag)
+        current = state['release']
+        if release_id is None or state['main'] != candidate or state['tag'] not in (None, candidate):
+            break
+        if current is None:
+            continue
+        if current['id'] != release_id:
+            break
+        observed = {asset['name']: asset['id'] for asset in current['assets']}
+        if any(observed[name] != pinned_assets[name] for name in pinned_assets.keys() & observed.keys()):
+            break
+        if not pinned_assets.keys() <= observed.keys():
+            continue
+        if published and (current['draft'] or state['tag'] is None):
+            continue
+        break
+    return state
+
+
 def execute(manifest, artifacts, remote):
     tag = 'v' + manifest['version']
     release_id = None
@@ -361,7 +386,7 @@ def execute(manifest, artifacts, remote):
     # Each iteration refreshes main, tag, release and asset digests before its
     # next write. An uncertain write stops; a rerun discovers what actually exists.
     for _ in range(len(manifest['assets']) + 3):
-        state = remote.state(tag)
+        state = observe(remote, tag, manifest['candidate'], release_id, pinned_assets, published)
         current = state['release']
         if release_id is not None:
             require(current is not None and current['id'] == release_id, 'release vanished or identity changed; protected')

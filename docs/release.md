@@ -52,11 +52,13 @@ Main and version targets come from the exact `refs/heads/main` and
 validate each commit; annotated version tags may traverse at most eight validated
 tag objects. Unsupported types, cycles and conflicting identities are refused.
 The publisher pins the positive release ID returned by creation immediately and
-pins each upload's returned asset ID. Every refresh, including the final success
-read, must retain those identities and observe the completed write. A vanished
-draft, absent uploaded asset or still-draft state after publication stops the
-invocation before another write; stale reads never trigger repeated creates,
-uploads or publication calls.
+pins each upload's returned asset ID. After a successful write, GitHub's release
+list or tag may take time to reflect it. If the draft, uploaded asset or
+publication is missing, the publisher repeats only the reads after 1, 2, 4 and
+8 seconds. Each read checks main, the exact version tag and all release pages.
+An identity conflict or API error stops the operation. If the write is still
+missing after the last read, inspect the draft before rerunning. The publisher
+never repeats a create, upload or publication call to compensate for a stale read.
 
 ## Local verification and recovery
 
