@@ -1,6 +1,8 @@
 # Porting and internal architecture
 
-Native tests run on Linux x86_64. See the [musl builds](sdk.md#linux-musl-archive) for cross-compilation. To integrate an app, start with
+Native Linux tests run on x86_64 with glibc. For static cross-compilation,
+use the [dyne.org/musl SDK](https://dyne.org/musl) and
+[select the target ABI](sdk.md#dyneorgmusl-sdk). To integrate an app, start with
 [the public API](api.md). To add a platform, start with the
 [runtime contract](#portable-runtime-contract) and [platform tests](#local-interface-runtime-and-boundary-checks).
 
@@ -250,7 +252,7 @@ private headers; it does not select objects to compile.
 
 | Rule | Current enforcement |
 | --- | --- |
-| Target selection | `wgc_select_backend` uses `CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR` and target pointer size, never `CMAKE_HOST_*`. Native builds require Linux x86_64 LP64. Musl builds also check both compiler triples. A compiler try-compile verifies Linux and target macros, pointer/long widths, little-endian values and native aggregate size/alignment. Packing changes fail even if metadata still says x86_64. Cache identity includes module bytes, compiler, target, sysroot and per-configuration flags. |
+| Target selection | `wgc_select_backend` uses `CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR` and target pointer size, never `CMAKE_HOST_*`. Native Linux builds require x86_64 LP64. Cross-builds with the [dyne.org/musl SDK](https://dyne.org/musl) also check both compiler triples. A compiler try-compile verifies Linux and target macros, pointer/long widths, little-endian values and native aggregate size/alignment. Packing changes fail even if metadata still says x86_64. Cache identity includes module bytes, compiler, target, sysroot and per-configuration flags. |
 | Portable C++ objects | `wgc_common_objects` and `wgc_vendor_adapter_objects` create explicit object targets. First-party targets have private `cxx_std_20`, exact C++20 with extensions disabled, and strict diagnostics. Config/policy/orchestration use common interfaces; vendor adapters may include vendor headers, but not native headers or services directly. |
 | Vendor and bridge C | `wgc_vendor_c_objects` retains C17 for the selected noisetun/lwIP source lists; vendor flags remain target-local. `wgc_vendor_bridge_objects` keeps narrow first-party bridges in C17 while checking their direct includes and imports as portable adapters. Keep sodium's independent upstream-configured GNU23 build and CPU dispatch unchanged; do not apply this C17 rule to its source. |
 | Selected backend | `wgc_platform_objects` selects Linux by target identity and keeps native definitions private. `wgc_test_backend` requires BUILD_TESTING and tags a separately linked test target; it cannot satisfy `wgc_require_production_backend`. The platform harness explicitly lists the Linux runtime source; no other-OS stub is supplied. |

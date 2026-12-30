@@ -25,7 +25,7 @@ d015b9d74928520ad7ad9ead47ded3d90426e3ad73aa2699550e08e4a78f415a
 | Integration and branch reviews | Pass for local use | Independent review found no critical or high-priority issue. |
 | External engine audit | Unverified | Required before production use. |
 | Production readiness | Fail | Local tests cannot close the external audit requirement. |
-| musl, fully static executables and other platforms | Unverified | No support claim for Windows, Apple platforms, Android, ARM64 or other ABIs. |
+| [dyne.org/musl SDK](https://dyne.org/musl), fully static executables and other platforms | Unverified | This historical review did not cover cross-builds, Windows, Apple platforms, Android, ARM64 or other ABIs. See [current build coverage](sdk.md#supported-builds). |
 
 ## Failures and remaining risks
 

@@ -24,10 +24,16 @@ later versions use conventional commits with a patch bump for other changes.
 All jobs consume that same output. After a successful main push, the single
 `release` job can publish one experimental prerelease with two assets:
 
-- `libwireguard-client-VERSION-linux.tar.xz`, retaining all four Linux targets
-  and the existing [musl archive layout](sdk.md#linux-musl-archive).
+- `libwireguard-client-VERSION-linux.tar.xz`, containing the
+  [four static client builds](sdk.md#dyneorgmusl-sdk) and their source.
 - `libwireguard-client-VERSION-windows-x64.zip`, the qualified Release `/MT`
   [Windows SDK](sdk.md#windows-x64-sdk), including matching source and notices.
+
+The `prepare` job resolves the [latest dyne.org/musl SDK release](https://github.com/dyne/musl/releases/latest)
+once. All four builds use that tag through [dyne/musl-action](https://github.com/dyne/musl-action).
+The Linux archive records the tag in `build.txt`. See the
+[dyne.org/musl SDK](https://dyne.org/musl) for toolchain details and the
+[rebuild instructions](sdk.md#rebuild-from-the-client-archive) for matching a specific release.
 
 `ci/release.py verify` reads both archives without extracting them. It rejects
 unsafe paths, links, duplicate members, incomplete checksum inventories,
